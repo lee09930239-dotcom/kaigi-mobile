@@ -51,7 +51,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 MODEL_DIR = BASE / "models"
 REC_DIR = BASE / "recordings"
-BUILD = "2026-11-28a"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
+BUILD = "2026-11-30a"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
 # 一鍵更新:新版放在這裡(Josh 合併 PR 才會發布)
 UPDATE_BASE = "https://raw.githubusercontent.com/lee09930239-dotcom/kaigi-mobile/main/pc/"
 WRITE_LOG = BASE / "meta_writes.log"
@@ -1814,6 +1814,11 @@ def stats_uid():
     return u
 
 
+def stats_name(method, path):
+    # 会議 ID(日時)を * に置き換えて、同じ機能を 1 つにまとめる(内容・名前は送らない)
+    return (method + " " + re.sub(r"^/api/meetings/[^/]+", "/api/meetings/*", path))[:40]
+
+
 def stats_add(name):
     if not STATS_URL or load_config().get("stats_off"):
         return
@@ -2289,8 +2294,9 @@ def make_handler(app):
 
         def do_GET(self):
             path = urllib.parse.urlparse(self.path).path
-            if path.startswith("/api/") and path not in ("/api/state", "/api/devices", "/api/meetings", "/api/version", "/api/gemini", "/api/stats"):
-                stats_add("GET " + path)
+            if path.startswith("/api/") and path not in ("/api/state", "/api/devices", "/api/meetings", "/api/version", "/api/gemini", "/api/stats") \
+                    and not re.fullmatch(r"/api/meetings/[^/]+", path):  # 会議を開いて見るだけ(ポーリング)は数えない
+                stats_add(stats_name("GET", path))
             try:
                 if path == "/api/stats":
                     return self.send(200, {"on": not load_config().get("stats_off")})
@@ -2358,9 +2364,14 @@ def make_handler(app):
 
         def do_POST(self):
             path = urllib.parse.urlparse(self.path).path
-            if path.startswith("/api/") and path != "/api/stats":
-                stats_add("POST " + path)
+            if path.startswith("/api/") and not path.startswith("/api/stats"):
+                stats_add(stats_name("POST", path))
             try:
+                if path == "/api/stats/ev":  # 画面のボタン名(id)だけ。文字・内容は送らない
+                    f = str(self.body().get("f", ""))
+                    if re.fullmatch(r"[A-Za-z0-9_-]{1,30}", f):
+                        stats_add("ui:" + f)
+                    return self.send(200, {"ok": True})
                 if path == "/api/stats":
                     cfg = load_config()
                     cfg["stats_off"] = not self.body().get("on", True)
@@ -2889,7 +2900,7 @@ async function turnTick(){if(!cur||dgPaused||turnBusy||!lastLineAt||Date.now()-l
     const it={time:(run[0].time||'').slice(0,5),who,src:lang,lang:tl,via:r.via,from:k0,upto:k1,
       data:{conclusion:String(d.conclusion||'').trim(),background:(d.background||[]).map(x=>String(x).trim()).filter(Boolean).slice(0,3)}};
     if(turns.length&&turns[turns.length-1].from===k0){it.n=turns[turns.length-1].n;turns[turns.length-1]=it}else{it.n=turns.length+1;turns.push(it)}
-    api('/api/meetings/'+id,{turns}).catch(()=>{})}
+    api('/api/meetings/'+id,{turns}).catch(()=>{});ev('turnSummary')}
   catch(e){console.log('さっきの発言のまとめに失敗',e.message)}
   finally{turnBusy=false;turnRun='';renderDigest()}}
 setInterval(turnTick,1000);
@@ -2911,13 +2922,13 @@ async function runDigest(force){if(!cur||(!gem.key&&!localReady())||dgState==='r
     (prev?'前回の要点:'+JSON.stringify(prev)+'\n':'')+'最新の文字起こし:\n';
   try{const r=await aiCall(p+(tx||'(この間、新しい発言なし)'),DG_SCHEMA,60000,p+(tx0.slice(-2000)||'(この間、新しい発言なし)'));const data=dgClean(dgJson(r.text));if(cur!==id)return;
     if(news.length)dgLastId=news[news.length-1].id;
-    const it={n:digests.length+1,time:hm(new Date()),t:Math.round((Date.now()-t0)/1000),lang:dgLang,upto:dgLastId,data,via:r.via};digests.push(it);dgState='';api('/api/meetings/'+id,{digests}).catch(()=>{})}
+    const it={n:digests.length+1,time:hm(new Date()),t:Math.round((Date.now()-t0)/1000),lang:dgLang,upto:dgLastId,data,via:r.via};digests.push(it);dgState='';api('/api/meetings/'+id,{digests}).catch(()=>{});ev('digest')}
   catch(e){dgState='error';dgMsg='要点のまとめに失敗:'+e.message}
   dgLast=Date.now();renderDigest()}
 async function dgTranslate(){const it=digests[digests.length-1];if(!it||(!gem.key&&!localReady())||dgData(it,dgLang)||dgState==='running')return renderDigest();
   const id=cur,lang=dgLang;dgState='translating';renderDigest();
   try{const out=dgClean(dgJson((await aiCall(`次の JSON の各文字列を自然な${DG[lang].name}に訳してください。構造と項目数はそのまま、JSON だけを出力。\n`+JSON.stringify(it.data),DG_SCHEMA,30000)).text));
-    (it.tr=it.tr||{})[lang]=out;dgState='';if(cur===id)api('/api/meetings/'+id,{digests}).catch(()=>{})}
+    (it.tr=it.tr||{})[lang]=out;dgState='';if(cur===id)api('/api/meetings/'+id,{digests}).catch(()=>{});ev('digestTr')}
   catch(e){dgState='error';dgMsg='翻訳に失敗:'+e.message}renderDigest()}
 $('#dgLang').onchange=()=>{dgLang=$('#dgLang').value;LS.set('dgLang',dgLang);dgTranslate()};
 $('#dgInt').onchange=()=>{dgInt=+$('#dgInt').value;LS.set('dgInt',dgInt);dgLast=Date.now();renderDigest()};
@@ -3101,7 +3112,11 @@ $('#spkBtn').onclick=async()=>{if(!confirm('話者を分け直しますか?(字�
   catch(e){toast(e.message);$('#spkBtn').disabled=false}};
 // ---- 一鍵更新 ----
 const UPD={};
-api('/api/stats').then(g=>{$('#statsOn').checked=g.on}).catch(()=>{});$('#statsOn').onchange=e=>api('/api/stats',{on:e.target.checked}).catch(()=>{});
+api('/api/stats').then(g=>{$('#statsOn').checked=g.on}).catch(()=>{});
+function ev(n){fetch('/api/stats/ev',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({f:n})}).catch(()=>{})}
+document.addEventListener('click',e=>{const b=e.target.closest('button,a.openGem');if(!b)return;
+  if(b.closest('#revChips'))return ev('revChip'+[...b.parentNode.children].indexOf(b));
+  if(b.dataset.sid)return ev('spkRename');const id=b.id||(b.classList.contains('openGem')?'openGem':'');if(id)ev(id)},true);$('#statsOn').onchange=e=>api('/api/stats',{on:e.target.checked}).catch(()=>{});
 async function checkUpdate(){try{const v=await api('/api/version');UPD.cur=v.build;UPD.url=v.url;$('#buildTag').textContent='ver '+v.build;
   const r=await fetch(v.url+'version.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)return;const j=await r.json();
   if(j.build&&j.build>v.build){UPD.want=j.build;$('#upNotes').textContent='(ver '+j.build+')'+(j.notes?' '+j.notes:'');$('#upBanner').classList.remove('hidden')}}catch(e){}}
