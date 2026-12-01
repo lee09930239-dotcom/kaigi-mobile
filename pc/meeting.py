@@ -26,6 +26,7 @@ start.bat をダブルクリックすると http://localhost:8765 が開きま�
 """
 
 import argparse
+import atexit
 import ctypes
 import datetime as dt
 import io
@@ -35,6 +36,7 @@ import queue
 import re
 import sys
 import shutil
+import subprocess
 import tarfile
 import threading
 import time
@@ -51,7 +53,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 MODEL_DIR = BASE / "models"
 REC_DIR = BASE / "recordings"
-BUILD = "2026-12-01a"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
+BUILD = "2026-12-01b"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
 # 一鍵更新:新版放在這裡(Josh 合併 PR 才會發布)
 UPDATE_BASE = "https://raw.githubusercontent.com/lee09930239-dotcom/kaigi-mobile/main/pc/"
 WRITE_LOG = BASE / "meta_writes.log"
@@ -112,6 +114,7 @@ def ensure_tar(name, url):
             download(url, tar)
         tmpdir = MODEL_DIR / f"_extract_{name}"
         shutil.rmtree(tmpdir, ignore_errors=True)
+        print(f"展開中 {name} ...(数分かかります。この間は表示が止まりますが、そのままお待ちください)", flush=True)
         try:
             with tarfile.open(tar) as t:
                 try:
@@ -2876,7 +2879,8 @@ let gemDown=0,lastLineAt=0,turns=[],turnRun='',turnSt=null,turnBusy=false;
 function localReady(){return state.local_ai==='ready'}
 async function aiCall(prompt,schema,ms,localPrompt,maxTok){
   if(gem.key&&Date.now()>gemDown){try{return {text:await gemCall(gem.key,prompt,ms,null,schema),via:'cloud'}}
-    catch(e){gemDown=Date.now()+(/無料枠|429/.test(e.message)?1800e3:120e3);console.log('Gemini 失敗 → ローカル',e.message)}}
+    catch(e){gemDown=Date.now()+(/無料枠|429/.test(e.message)?1800e3:120e3);console.log('Gemini 失敗 → ローカル',e.message);
+      if(!localReady())throw new Error('Gemini がうまく動かず('+e.message+')、このパソコンの AI もまだ準備中です。少し待ってからもう一度お試しください')}}
   const r=await api('/api/llm',{user:localPrompt||prompt,schema,max_tokens:maxTok||450,system:schema?undefined:'指示どおりに出力してください。'});return {text:r.text,via:'local'}}
 // ---- さっきの発言:誰かが長く話して 3 秒止まったら、その段落を「結論 → 背景」でまとめる(通訳用) ----
 const TURN_MIN={zh:60,yue:60,ja:80,en:120};
@@ -3057,9 +3061,10 @@ function gemMsg(kind,html){const d=$('#gemMsg');d.classList.toggle('hidden',!kin
   d.style.background={run:'#eef2ff',ok:'#e8f7ee',ng:'#fdecec'}[kind];d.style.color={run:'#1e3a8a',ok:'#166534',ng:'#991b1b'}[kind];d.innerHTML=html}
 $('#gemSave').onclick=async()=>{const key=$('#gemKey').value.trim();if(!key){gemMsg('ng','キーを貼り付けてください');return}
   $('#gemSave').disabled=true;$('#gemSave').textContent='テスト中…';gemMsg('run','<span class="spin"></span>Google に接続してテストしています…');
-  try{await gemPing(key);await gemCall(key,'「OK」とだけ返してください。',45000);await api('/api/gemini',{key,verified:true});gem.key=key;gemMsg('ok','<b>✓ 成功しました。</b>キーを保存しました。次の会議から自動で議事録をつくります。');gem.configured=true;$('#gemDel').classList.remove('hidden');
+  const t0=Date.now(),tick=setInterval(()=>gemMsg('run','<span class="spin"></span>Google に接続してテストしています…('+Math.round((Date.now()-t0)/1000)+' 秒。最大 1 分ほど)'),1000);
+  try{await gemPing(key);await gemCall(key,'「OK」とだけ返してください。',15000);clearInterval(tick);await api('/api/gemini',{key,verified:true});gem.key=key;gemMsg('ok','<b>✓ 成功しました。</b>キーを保存しました。次の会議から自動で議事録をつくります。');gem.configured=true;$('#gemDel').classList.remove('hidden');
     $('#gemSave').textContent='保存しました';setTimeout(()=>{if($('#done').open)openDone(doneId)},300)}
-  catch(e){if(gemListed===key&&e.message!==GEM_NET&&!/キー/.test(e.message)){try{await api('/api/gemini',{key,verified:true});gem.key=key;gem.configured=true;$('#gemDel').classList.remove('hidden');
+  catch(e){clearInterval(tick);if(gemListed===key&&e.message!==GEM_NET&&!/キー/.test(e.message)){try{await api('/api/gemini',{key,verified:true});gem.key=key;gem.configured=true;$('#gemDel').classList.remove('hidden');
       gemMsg('ok','<b>✓ キーは正しいので保存しました。</b>今は Google が混み合っているだけなので、テストし直さなくて大丈夫です。');$('#gemSave').textContent='保存しました';return}catch(_){}}
     gemMsg('ng','<b>✗ 失敗しました:</b>'+esc(e.message))}
   finally{$('#gemSave').disabled=false;if($('#gemSave').textContent==='テスト中…')$('#gemSave').textContent='保存してテスト'}};
@@ -3098,6 +3103,7 @@ $('#saveTxt').onclick=async e=>{e.preventDefault();try{const t=await promptText(
 function dlFile(url){const a=document.createElement('a');a.href=url;a.download='';document.body.appendChild(a);a.click();a.remove()}
 async function ensureZh(){const ja=$('#doneSummary').value.trim();const m=await api('/api/meetings/'+doneId);
   if(m.summary_zh&&m.summary_zh_src===ja)return;
+  if(!/[\u3040-\u30ff]/.test(ja)){await api('/api/meetings/'+doneId,{summary_zh:ja,summary_zh_src:ja});return}// もともと中国語で書かれた議事録は訳さずそのまま使う
   if(!gem.key&&!localReady())throw new Error('中文版を作るには Gemini かこのパソコンの AI が必要です(AI を準備中ならしばらくお待ちください)');
   $('#outNote').innerHTML='<span class="spin"></span>中文版を作成中…'+(gem.key?'(1分ほど)':'(このパソコンの AI で数分かかります)');
   const p='次の会議の議事録を、台湾の人が読む自然な繁体字中国語(台灣繁體中文)に訳してください。\n'+
@@ -3111,7 +3117,7 @@ $('#outBtn').onclick=async()=>{const outs=[...document.querySelectorAll('#outs i
     for(const o of outs){const [f,l]=o.split('-');const url='/api/meetings/'+doneId+(f==='pdf'?'/pdf':'/docx/minutes')+'?lang='+l;
       const r=await fetch(url);if(!r.ok){throw new Error((await r.json()).error)}dlFile(url);await new Promise(z=>setTimeout(z,700))}
     $('#outNote').textContent='✅ 保存しました('+outs.length+' 件)'}
-  catch(e){$('#outNote').textContent='';toast(e.message)}finally{$('#outBtn').disabled=false;syncNeeds()}};
+  catch(e){$('#outNote').innerHTML='<span style="color:#b91c1c">✗ 保存できませんでした:'+esc(e.message)+'</span>';toast(e.message)}finally{$('#outBtn').disabled=false;syncNeeds()}};
 document.querySelectorAll('#done [data-kind]').forEach(b=>b.onclick=async()=>{await saveDone();
   const url='/api/meetings/'+doneId+'/docx/'+b.dataset.kind;
   const r=await fetch(url);if(!r.ok){toast((await r.json()).error);return}location.href=url});
