@@ -26,6 +26,7 @@ start.bat をダブルクリックすると http://localhost:8765 が開きま�
 """
 
 import argparse
+import atexit
 import ctypes
 import datetime as dt
 import io
@@ -35,6 +36,7 @@ import queue
 import re
 import sys
 import shutil
+import subprocess
 import tarfile
 import threading
 import time
@@ -2877,7 +2879,8 @@ let gemDown=0,lastLineAt=0,turns=[],turnRun='',turnSt=null,turnBusy=false;
 function localReady(){return state.local_ai==='ready'}
 async function aiCall(prompt,schema,ms,localPrompt,maxTok){
   if(gem.key&&Date.now()>gemDown){try{return {text:await gemCall(gem.key,prompt,ms,null,schema),via:'cloud'}}
-    catch(e){gemDown=Date.now()+(/無料枠|429/.test(e.message)?1800e3:120e3);console.log('Gemini 失敗 → ローカル',e.message)}}
+    catch(e){gemDown=Date.now()+(/無料枠|429/.test(e.message)?1800e3:120e3);console.log('Gemini 失敗 → ローカル',e.message);
+      if(!localReady())throw new Error('Gemini がうまく動かず('+e.message+')、このパソコンの AI もまだ準備中です。少し待ってからもう一度お試しください')}}
   const r=await api('/api/llm',{user:localPrompt||prompt,schema,max_tokens:maxTok||450,system:schema?undefined:'指示どおりに出力してください。'});return {text:r.text,via:'local'}}
 // ---- さっきの発言:誰かが長く話して 3 秒止まったら、その段落を「結論 → 背景」でまとめる(通訳用) ----
 const TURN_MIN={zh:60,yue:60,ja:80,en:120};
@@ -3100,6 +3103,7 @@ $('#saveTxt').onclick=async e=>{e.preventDefault();try{const t=await promptText(
 function dlFile(url){const a=document.createElement('a');a.href=url;a.download='';document.body.appendChild(a);a.click();a.remove()}
 async function ensureZh(){const ja=$('#doneSummary').value.trim();const m=await api('/api/meetings/'+doneId);
   if(m.summary_zh&&m.summary_zh_src===ja)return;
+  if(!/[\u3040-\u30ff]/.test(ja)){await api('/api/meetings/'+doneId,{summary_zh:ja,summary_zh_src:ja});return}// もともと中国語で書かれた議事録は訳さずそのまま使う
   if(!gem.key&&!localReady())throw new Error('中文版を作るには Gemini かこのパソコンの AI が必要です(AI を準備中ならしばらくお待ちください)');
   $('#outNote').innerHTML='<span class="spin"></span>中文版を作成中…'+(gem.key?'(1分ほど)':'(このパソコンの AI で数分かかります)');
   const p='次の会議の議事録を、台湾の人が読む自然な繁体字中国語(台灣繁體中文)に訳してください。\n'+
@@ -3113,7 +3117,7 @@ $('#outBtn').onclick=async()=>{const outs=[...document.querySelectorAll('#outs i
     for(const o of outs){const [f,l]=o.split('-');const url='/api/meetings/'+doneId+(f==='pdf'?'/pdf':'/docx/minutes')+'?lang='+l;
       const r=await fetch(url);if(!r.ok){throw new Error((await r.json()).error)}dlFile(url);await new Promise(z=>setTimeout(z,700))}
     $('#outNote').textContent='✅ 保存しました('+outs.length+' 件)'}
-  catch(e){$('#outNote').textContent='';toast(e.message)}finally{$('#outBtn').disabled=false;syncNeeds()}};
+  catch(e){$('#outNote').innerHTML='<span style="color:#b91c1c">✗ 保存できませんでした:'+esc(e.message)+'</span>';toast(e.message)}finally{$('#outBtn').disabled=false;syncNeeds()}};
 document.querySelectorAll('#done [data-kind]').forEach(b=>b.onclick=async()=>{await saveDone();
   const url='/api/meetings/'+doneId+'/docx/'+b.dataset.kind;
   const r=await fetch(url);if(!r.ok){toast((await r.json()).error);return}location.href=url});
