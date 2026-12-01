@@ -112,6 +112,7 @@ def ensure_tar(name, url):
             download(url, tar)
         tmpdir = MODEL_DIR / f"_extract_{name}"
         shutil.rmtree(tmpdir, ignore_errors=True)
+        print(f"展開中 {name} ...(数分かかります。この間は表示が止まりますが、そのままお待ちください)", flush=True)
         try:
             with tarfile.open(tar) as t:
                 try:
