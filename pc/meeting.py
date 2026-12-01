@@ -53,7 +53,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 MODEL_DIR = BASE / "models"
 REC_DIR = BASE / "recordings"
-BUILD = "2026-12-01c"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
+BUILD = "2026-12-01d"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
 # 一鍵更新:新版放在這裡(Josh 合併 PR 才會發布)
 UPDATE_BASE = "https://raw.githubusercontent.com/lee09930239-dotcom/kaigi-mobile/main/pc/"
 WRITE_LOG = BASE / "meta_writes.log"
@@ -3091,12 +3091,18 @@ function setTx(on){['#copyBtn','#openGpt','#gemBtn','#revBtn'].forEach(q=>{const
   const a=$('#saveTxt');if(a){a.style.pointerEvents=on?'none':'';a.style.opacity=on?'.4':''}
   let n=$('#txNote');if(!n){n=document.createElement('div');n.id='txNote';n.className='txnote';$('#copyBtn').closest('.row2').before(n)}
   n.textContent=on?'⏳ 字幕に変換中です。終わるまでコピー・まとめはできません(ボタンは灰色)':'';n.classList.toggle('hidden',!on)}
-$('#copyBtn').onclick=async()=>{const b=$('#copyBtn');try{await navigator.clipboard.writeText(await promptText());
+const GPT_MAX=15000;// これより長いと ChatGPT に「長すぎます」と言われるので、ファイルで渡す
+function gptFile(t){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/plain'}));a.download=($('#doneName').value||'会議')+'_ChatGPT用.txt';document.body.appendChild(a);a.click();setTimeout(()=>a.remove(),1000)}
+$('#copyBtn').onclick=async()=>{const b=$('#copyBtn');try{const t=await promptText();
+  if(t.length>GPT_MAX){gptFile(t);await navigator.clipboard.writeText('添付ファイルの指示どおりに議事録を作ってください。');
+    const n=$('#gptLong')||Object.assign(document.createElement('div'),{id:'gptLong',className:'note'});n.style.cssText='background:#fff7ed;border:1px solid #fdba74;border-radius:6px;padding:6px 10px;margin-top:6px;color:#9a3412';
+    n.innerHTML='📎 会議が長いので、<b>ファイル('+esc(($('#doneName').value||'会議')+'_ChatGPT用.txt')+')にして保存しました</b>(ダウンロードフォルダ)。<br>ChatGPT の「<b>+</b>」からこのファイルを添付し、入力欄に <b>Ctrl+V</b>(短い依頼文がコピーされています)→ Enter。';
+    b.closest('.row2').after(n);toast('長いのでファイルにしました。ChatGPT に添付してください');return}
+  $('#gptLong')&&$('#gptLong').remove();await navigator.clipboard.writeText(t);
   b.textContent='✓ コピーしました';b.classList.add('copied');clearTimeout(b._t);b._t=setTimeout(()=>{b.textContent='📋 ChatGPT 用にコピー';b.classList.remove('copied')},3000);
   toast('✓ コピーしました。ChatGPT に Ctrl+V で貼り付けてください')}catch(e){toast('コピーできません:'+e.message)}};
 $('#openGpt').onclick=()=>window.open('https://chatgpt.com/','_blank');
-$('#saveTxt').onclick=async e=>{e.preventDefault();try{const t=await promptText();const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([t],{type:'text/plain'}));a.download=($('#doneName').value||'会議')+'_ChatGPT用.txt';a.click();
+$('#saveTxt').onclick=async e=>{e.preventDefault();try{gptFile(await promptText());
   toast('保存しました。ChatGPT の「+」から添付し、「添付の指示どおりに議事録を作ってください」と送ってください')}catch(e){toast(e.message)}};
 // ---- 保存:PDF/Word × 日本語/中文 を選んで 1 ボタン ----
 (function(){const sel=(LS.get('outSel','pdf-ja')||'').split(',');document.querySelectorAll('#outs input').forEach(c=>{c.checked=sel.includes(c.dataset.o);
