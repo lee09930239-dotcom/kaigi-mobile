@@ -51,7 +51,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 MODEL_DIR = BASE / "models"
 REC_DIR = BASE / "recordings"
-BUILD = "2026-11-30a"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
+BUILD = "2026-12-01a"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
 # 一鍵更新:新版放在這裡(Josh 合併 PR 才會發布)
 UPDATE_BASE = "https://raw.githubusercontent.com/lee09930239-dotcom/kaigi-mobile/main/pc/"
 WRITE_LOG = BASE / "meta_writes.log"
@@ -2982,22 +2982,32 @@ async function openDone(id,justEnded){doneId=id;const m=await api('/api/meetings
   setTx(importing===id||busyId===id||!(m.lines&&m.lines.length));if(!importing&&busyId!==id&&!(m.lines&&m.lines.length))$('#txNote').textContent='⚠ 文字起こしがありません(音声を認識できませんでした)';
   if(justEnded&&gem.configured&&!m.summary&&!m.imported)runGem('sum')}
 let gem={configured:false,url:'',key:''},gemBusy=false;
-const GEM_MODELS=['gemini-flash-latest','gemini-2.5-flash'];
+let GEM_MODELS=['gemini-flash-latest','gemini-3.8-flash','gemini-flash-lite-latest'],gemThink=true,gemListed='';
+const GEM_NET='このパソコンのネットワークから Google AI(generativelanguage.googleapis.com)に接続できません。会社のネットワーク(ファイアウォール・プロキシ)で止められている可能性が高いです。スマホのテザリングにつないで試すか、社内の IT 担当に上のアドレスへの接続許可を依頼してください';
+// まず軽い問い合わせ(モデル一覧)で「ネットワークで止められている」か「キーが違う」かを見分ける。使えるモデルもここで最新に並べ直す
+async function gemPing(key,ms=12000){const ac=new AbortController();const tm=setTimeout(()=>ac.abort(),ms);let r;
+  try{r=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000',{headers:{'x-goog-api-key':key},signal:ac.signal})}
+  catch(e){throw new Error(GEM_NET)}finally{clearTimeout(tm)}
+  const j=await r.json().catch(()=>({}));const msg=(j.error&&j.error.message)||String(r.status);
+  if(r.status===400||r.status===401||r.status===403)throw new Error(/key/i.test(msg)?'API キーが正しくありません。コピーし直して貼り付けてください':'Google に断られました('+r.status+'):'+msg);
+  if(!r.ok)throw new Error('Google が混み合っているようです('+r.status+')。しばらくしてからもう一度お試しください');
+  const ok=(j.models||[]).filter(x=>(x.supportedGenerationMethods||[]).includes('generateContent')).map(x=>String(x.name).replace(/^models\//,'')).filter(n=>/^gemini-[\d.]+-flash$/.test(n));
+  const v=n=>parseFloat(n.split('-')[1])||0;ok.sort((a,b)=>v(b)-v(a));if(ok.length)GEM_MODELS=[...new Set([...ok.slice(0,2),...GEM_MODELS])];gemListed=key}
 // Gemini はブラウザから直接呼ぶ(ブラウザと同じネットワーク設定で接続できる)
-async function gemCall(key,text,ms,audio,schema){let last='';const parts0=[{text}];if(audio)parts0.unshift({inline_data:{mime_type:audio.mime,data:audio.data}});
+async function gemCall(key,text,ms,audio,schema){if(gemListed!==key)try{await gemPing(key)}catch(e){if(e.message===GEM_NET||/キー/.test(e.message))throw e}let last='',timedOut=false;const parts0=[{text}];if(audio)parts0.unshift({inline_data:{mime_type:audio.mime,data:audio.data}});
   for(const mdl of GEM_MODELS){const ac=new AbortController();const tm=setTimeout(()=>ac.abort(),ms);let r;
     try{r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+mdl+':generateContent',{method:'POST',signal:ac.signal,
-      headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{role:'user',parts:parts0}],generationConfig:schema?{temperature:0.2,responseMimeType:'application/json',responseSchema:schema}:{temperature:0.3}})})}
-    catch(e){throw new Error(e.name==='AbortError'?'Google から '+Math.round(ms/1000)+' 秒応答がありません。もう一度お試しください':'Google に接続できません('+e.message+')')}
+      headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{role:'user',parts:parts0}],generationConfig:Object.assign(schema?{temperature:0.2,responseMimeType:'application/json',responseSchema:schema}:{temperature:0.3},gemThink?{thinkingConfig:{thinkingLevel:'minimal'}}:{})})})}
+    catch(e){if(e.name==='AbortError'){timedOut=true;last='Google から '+Math.round(ms/1000)+' 秒応答がありません。混み合っている可能性があります。もう一度お試しください';continue}throw new Error(GEM_NET)}
     finally{clearTimeout(tm)}
     const j=await r.json().catch(()=>({}));const msg=(j.error&&j.error.message)||String(r.status);
-    if(r.status===404){last=msg;continue}
+    if(r.status===400&&gemThink&&/think/i.test(msg)){gemThink=false;return gemCall(key,text,ms,audio,schema)}if(r.status===404||r.status===503||r.status===500){last=r.status===404?msg:'Google が混み合っています。しばらくしてからもう一度お試しください';continue}
     if(!r.ok){if((r.status===400||r.status===401||r.status===403)&&/key/i.test(msg))throw new Error('API キーが正しくありません。設定し直してください');
       if(r.status===429)throw new Error('今日の無料枠を使い切ったか、混み合っています。しばらくしてから、または ChatGPT を使ってください');
       throw new Error('Gemini エラー('+r.status+'):'+msg)}
     const parts=(((j.candidates||[{}])[0]||{}).content||{}).parts||[];const out=parts.map(p=>p.text||'').join('').trim();
     if(!out)throw new Error('Gemini から回答がありませんでした。もう一度お試しください');return out}
-  throw new Error('使えるモデルが見つかりません:'+last)}
+  throw new Error(timedOut||!/model/i.test(last)?last:'使えるモデルが見つかりません:'+last)}
 async function getAudio(id){const r=await fetch('/api/meetings/'+id+'/audio');if(!r.ok)return null;const b=await r.blob();
   const d=await new Promise((ok,ng)=>{const fr=new FileReader();fr.onload=()=>ok(fr.result);fr.onerror=ng;fr.readAsDataURL(b)});
   return {mime:(b.type||'audio/ogg').split(';')[0],data:String(d).split(',')[1]}}
@@ -3046,10 +3056,12 @@ $('#gemDel').onclick=async()=>{await api('/api/gemini',{key:''});toast('キー�
 function gemMsg(kind,html){const d=$('#gemMsg');d.classList.toggle('hidden',!kind);if(!kind)return;
   d.style.background={run:'#eef2ff',ok:'#e8f7ee',ng:'#fdecec'}[kind];d.style.color={run:'#1e3a8a',ok:'#166534',ng:'#991b1b'}[kind];d.innerHTML=html}
 $('#gemSave').onclick=async()=>{const key=$('#gemKey').value.trim();if(!key){gemMsg('ng','キーを貼り付けてください');return}
-  $('#gemSave').disabled=true;$('#gemSave').textContent='テスト中…';gemMsg('run','<span class="spin"></span>Google に接続してテストしています(最大 30 秒)…');
-  try{await gemCall(key,'「OK」とだけ返してください。',30000);await api('/api/gemini',{key,verified:true});gem.key=key;gemMsg('ok','<b>✓ 成功しました。</b>キーを保存しました。次の会議から自動で議事録をつくります。');gem.configured=true;$('#gemDel').classList.remove('hidden');
+  $('#gemSave').disabled=true;$('#gemSave').textContent='テスト中…';gemMsg('run','<span class="spin"></span>Google に接続してテストしています…');
+  try{await gemPing(key);await gemCall(key,'「OK」とだけ返してください。',45000);await api('/api/gemini',{key,verified:true});gem.key=key;gemMsg('ok','<b>✓ 成功しました。</b>キーを保存しました。次の会議から自動で議事録をつくります。');gem.configured=true;$('#gemDel').classList.remove('hidden');
     $('#gemSave').textContent='保存しました';setTimeout(()=>{if($('#done').open)openDone(doneId)},300)}
-  catch(e){gemMsg('ng','<b>✗ 失敗しました:</b>'+esc(e.message))}
+  catch(e){if(gemListed===key&&e.message!==GEM_NET&&!/キー/.test(e.message)){try{await api('/api/gemini',{key,verified:true});gem.key=key;gem.configured=true;$('#gemDel').classList.remove('hidden');
+      gemMsg('ok','<b>✓ キーは正しいので保存しました。</b>今は Google が混み合っているだけなので、テストし直さなくて大丈夫です。');$('#gemSave').textContent='保存しました';return}catch(_){}}
+    gemMsg('ng','<b>✗ 失敗しました:</b>'+esc(e.message))}
   finally{$('#gemSave').disabled=false;if($('#gemSave').textContent==='テスト中…')$('#gemSave').textContent='保存してテスト'}};
 async function saveDone(){const b={name:$('#doneName').value,notes:$('#doneNotes').value,notes_after:$('#doneAfter').value,length:$('#lenSel').value,style_note:$('#styleNote').value};
   if(sumDirty)b.summary=$('#doneSummary').value;await api('/api/meetings/'+doneId,b);sumDirty=false}
