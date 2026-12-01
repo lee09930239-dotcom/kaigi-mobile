@@ -53,7 +53,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 MODEL_DIR = BASE / "models"
 REC_DIR = BASE / "recordings"
-BUILD = "2026-12-01d"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
+BUILD = "2026-12-01e"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
 # 一鍵更新:新版放在這裡(Josh 合併 PR 才會發布)
 UPDATE_BASE = "https://raw.githubusercontent.com/lee09930239-dotcom/kaigi-mobile/main/pc/"
 WRITE_LOG = BASE / "meta_writes.log"
@@ -2828,7 +2828,11 @@ $('#startBtn').onclick=async()=>{$('#startBtn').disabled=true;
   catch(e){toast('開始できません:'+e.message);$('#startBtn').disabled=false}};
 
 // ---- 録音画面 ----
+// 字幕の自動スクロール:いちばん下を見ているあいだは、新しい発言・あとから付く訳でも常に最新へ(上にスクロールして読んでいるときは止める)
+let logStick=true;$('#log').addEventListener('scroll',()=>{const L=$('#log');logStick=L.scrollTop+L.clientHeight>L.scrollHeight-80});
+new MutationObserver(()=>{if(logStick)$('#log').scrollTop=$('#log').scrollHeight}).observe($('#log'),{childList:true,subtree:true,characterData:true});
 function showRec(m){
+  logStick=true;
   cur=m.id;speakers=m.speakers||{};lines={};colorMap={};$('#log').innerHTML='<div class="empty" id="emptyMsg">聞き取り中… 話し始めるとここに字幕が出ます</div>';
   $('#recName').value=m.name;$('#notes').value=m.notes||'';(m.lines||[]).forEach(addLine);
   t0=Date.now()-(state.elapsed||0)*1000;clearInterval(timerId);timerId=setInterval(()=>$('#timer').textContent=fmt((Date.now()-t0)/1000),500);
@@ -2943,7 +2947,7 @@ function addLine(r){
   let el=document.getElementById('L'+r.id);
   if(!el){$('#emptyMsg')?.remove();el=document.createElement('div');el.className='row';el.id='L'+r.id;
     el.innerHTML='<div class="meta"><span class="who"></span> ・ <span class="tm"></span> ・ <span class="lg"></span></div><div class="src"></div><div class="zh"></div>';
-    const near=$('#log').scrollTop+$('#log').clientHeight>$('#log').scrollHeight-200;$('#log').appendChild(el);if(near)$('#log').scrollTop=$('#log').scrollHeight;
+    $('#log').appendChild(el);
     el.querySelector('.who').onclick=()=>rename(L.sid)}
   if(L.sid){el.style.borderLeftColor=color(L.sid);el.querySelector('.who').textContent=spkName(L.sid);el.querySelector('.who').style.color=color(L.sid)}
   el.querySelector('.tm').textContent=L.time||'';el.querySelector('.lg').textContent=LANG[L.lang]||L.lang||'';
