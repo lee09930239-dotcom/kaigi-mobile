@@ -226,7 +226,7 @@ h2{font-size:16px;margin:0 0 8px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-11-28c</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-01a</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 
@@ -438,13 +438,13 @@ function warn(t){const w=$('#liveWarn');w.textContent='⚠ '+t;w.classList.remov
 function addLine(text,o={}){const m=o.m||cur;if(!m)return;const t=o.t!=null?o.t:elapsed();const r={t,time:hms(new Date(m.start+t*1000)),lang:o.lang||lang,text:text.trim()};if(o.tr)r.tr=o.tr;if(!r.text)return;m.lines.push(r);
   if(m!==cur){put(m);return}
   lastLineAt=Date.now();
-  const d=document.createElement('div');d.className='ln';d.innerHTML=`<small>${r.time}</small>${esc(r.text)}<div class="trl"></div>`;$('#caps').insertBefore(d,interimEl);$('#caps').scrollTop=1e9;saveSoon();if(o.gem){if(r.tr)d.querySelector('.trl').textContent='→ '+r.tr}else{if(m.site)siteShow({lang:r.lang.slice(0,2),text:r.text,tr:''});translate(r,d.querySelector('.trl'))}}
+  const d=document.createElement('div');d.className='ln';d.innerHTML=`<small>${r.time}</small>${esc(r.text)}<div class="trl"></div>`;$('#caps').insertBefore(d,interimEl);saveSoon();if(o.gem){if(r.tr)d.querySelector('.trl').textContent='→ '+r.tr}else{if(m.site)siteShow({lang:r.lang.slice(0,2),text:r.text,tr:''});translate(r,d.querySelector('.trl'))}}
 let itStart=0,srWatch=null;
 // 長く話し続けて区切りが来ないとき:途中までを確定して認識をやり直す
 function forceCommit(){const r=rec,t=interimEl&&interimEl.textContent.trim();if(!r||!t)return;r._skip=true;itStart=0;addLine(t);interimEl.textContent='';try{r.abort?r.abort():r.stop()}catch(e){}}
 function startSR(){if(!SR||!cur)return;itStart=0;const r=new SR();rec=r;r.lang=lang;r.continuous=true;r.interimResults=true;r.maxAlternatives=1;
   r.onresult=e=>{if(r._skip)return;let it='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal)addLine(x[0].transcript);else it+=x[0].transcript}
-    if(it&&!itStart)itStart=Date.now();if(!it)itStart=0;interimEl.textContent=it;$('#caps').scrollTop=1e9};
+    if(it&&!itStart)itStart=Date.now();if(!it)itStart=0;interimEl.textContent=it};
   r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){warn('字幕の許可がありません。ブラウザの設定でマイクと音声認識を許可してください');cur&&(cur.useCap=false)}
     else if(e.error==='network')warn('インターネットに接続できないため字幕が止まっています。録音は続いています')
     else if(e.error==='audio-capture')warn('字幕用にマイクが使えません。「字幕だけ」または「録音だけ」モードをお試しください')};
@@ -717,6 +717,9 @@ $('#delBtn').onclick=async()=>{if(!confirm('この会議(文字起こし・録�
 $('#backBtn').onclick=async()=>{if(doc)await put(doc);doc=null;show('home');renderList()};
 window.addEventListener('beforeunload',e=>{if(cur){put(cur);e.preventDefault();e.returnValue=''}});
 mergeDev();
+// 字幕の自動スクロール:いちばん下を見ているあいだは、あとから付く訳も含めて常に最新を表示
+let capStick=true;$('#caps').addEventListener('scroll',()=>{const c=$('#caps');capStick=c.scrollTop+c.clientHeight>c.scrollHeight-60});
+new MutationObserver(()=>{if(capStick)$('#caps').scrollTop=1e9}).observe($('#caps'),{childList:true,subtree:true,characterData:true});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 
 // ---------- 画面の言語(日本語・中文・English) ----------
