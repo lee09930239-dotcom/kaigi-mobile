@@ -51,7 +51,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 MODEL_DIR = BASE / "models"
 REC_DIR = BASE / "recordings"
-BUILD = "2026-12-01a"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
+BUILD = "2026-12-01b"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
 # 一鍵更新:新版放在這裡(Josh 合併 PR 才會發布)
 UPDATE_BASE = "https://raw.githubusercontent.com/lee09930239-dotcom/kaigi-mobile/main/pc/"
 WRITE_LOG = BASE / "meta_writes.log"
@@ -3057,9 +3057,10 @@ function gemMsg(kind,html){const d=$('#gemMsg');d.classList.toggle('hidden',!kin
   d.style.background={run:'#eef2ff',ok:'#e8f7ee',ng:'#fdecec'}[kind];d.style.color={run:'#1e3a8a',ok:'#166534',ng:'#991b1b'}[kind];d.innerHTML=html}
 $('#gemSave').onclick=async()=>{const key=$('#gemKey').value.trim();if(!key){gemMsg('ng','キーを貼り付けてください');return}
   $('#gemSave').disabled=true;$('#gemSave').textContent='テスト中…';gemMsg('run','<span class="spin"></span>Google に接続してテストしています…');
-  try{await gemPing(key);await gemCall(key,'「OK」とだけ返してください。',45000);await api('/api/gemini',{key,verified:true});gem.key=key;gemMsg('ok','<b>✓ 成功しました。</b>キーを保存しました。次の会議から自動で議事録をつくります。');gem.configured=true;$('#gemDel').classList.remove('hidden');
+  const t0=Date.now(),tick=setInterval(()=>gemMsg('run','<span class="spin"></span>Google に接続してテストしています…('+Math.round((Date.now()-t0)/1000)+' 秒。最大 1 分ほど)'),1000);
+  try{await gemPing(key);await gemCall(key,'「OK」とだけ返してください。',15000);clearInterval(tick);await api('/api/gemini',{key,verified:true});gem.key=key;gemMsg('ok','<b>✓ 成功しました。</b>キーを保存しました。次の会議から自動で議事録をつくります。');gem.configured=true;$('#gemDel').classList.remove('hidden');
     $('#gemSave').textContent='保存しました';setTimeout(()=>{if($('#done').open)openDone(doneId)},300)}
-  catch(e){if(gemListed===key&&e.message!==GEM_NET&&!/キー/.test(e.message)){try{await api('/api/gemini',{key,verified:true});gem.key=key;gem.configured=true;$('#gemDel').classList.remove('hidden');
+  catch(e){clearInterval(tick);if(gemListed===key&&e.message!==GEM_NET&&!/キー/.test(e.message)){try{await api('/api/gemini',{key,verified:true});gem.key=key;gem.configured=true;$('#gemDel').classList.remove('hidden');
       gemMsg('ok','<b>✓ キーは正しいので保存しました。</b>今は Google が混み合っているだけなので、テストし直さなくて大丈夫です。');$('#gemSave').textContent='保存しました';return}catch(_){}}
     gemMsg('ng','<b>✗ 失敗しました:</b>'+esc(e.message))}
   finally{$('#gemSave').disabled=false;if($('#gemSave').textContent==='テスト中…')$('#gemSave').textContent='保存してテスト'}};
