@@ -53,7 +53,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 MODEL_DIR = BASE / "models"
 REC_DIR = BASE / "recordings"
-BUILD = "2026-12-01b"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
+BUILD = "2026-12-01c"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
 # 一鍵更新:新版放在這裡(Josh 合併 PR 才會發布)
 UPDATE_BASE = "https://raw.githubusercontent.com/lee09930239-dotcom/kaigi-mobile/main/pc/"
 WRITE_LOG = BASE / "meta_writes.log"
@@ -2998,7 +2998,7 @@ async function gemPing(key,ms=12000){const ac=new AbortController();const tm=set
   const ok=(j.models||[]).filter(x=>(x.supportedGenerationMethods||[]).includes('generateContent')).map(x=>String(x.name).replace(/^models\//,'')).filter(n=>/^gemini-[\d.]+-flash$/.test(n));
   const v=n=>parseFloat(n.split('-')[1])||0;ok.sort((a,b)=>v(b)-v(a));if(ok.length)GEM_MODELS=[...new Set([...ok.slice(0,2),...GEM_MODELS])];gemListed=key}
 // Gemini はブラウザから直接呼ぶ(ブラウザと同じネットワーク設定で接続できる)
-async function gemCall(key,text,ms,audio,schema){if(gemListed!==key)try{await gemPing(key)}catch(e){if(e.message===GEM_NET||/キー/.test(e.message))throw e}let last='',timedOut=false;const parts0=[{text}];if(audio)parts0.unshift({inline_data:{mime_type:audio.mime,data:audio.data}});
+async function gemCall(key,text,ms,audio,schema){let q429='';if(gemListed!==key)try{await gemPing(key)}catch(e){if(e.message===GEM_NET||/キー/.test(e.message))throw e}let last='',timedOut=false;const parts0=[{text}];if(audio)parts0.unshift({inline_data:{mime_type:audio.mime,data:audio.data}});
   for(const mdl of GEM_MODELS){const ac=new AbortController();const tm=setTimeout(()=>ac.abort(),ms);let r;
     try{r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+mdl+':generateContent',{method:'POST',signal:ac.signal,
       headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{role:'user',parts:parts0}],generationConfig:Object.assign(schema?{temperature:0.2,responseMimeType:'application/json',responseSchema:schema}:{temperature:0.3},gemThink?{thinkingConfig:{thinkingLevel:'minimal'}}:{})})})}
@@ -3007,10 +3007,11 @@ async function gemCall(key,text,ms,audio,schema){if(gemListed!==key)try{await ge
     const j=await r.json().catch(()=>({}));const msg=(j.error&&j.error.message)||String(r.status);
     if(r.status===400&&gemThink&&/think/i.test(msg)){gemThink=false;return gemCall(key,text,ms,audio,schema)}if(r.status===404||r.status===503||r.status===500){last=r.status===404?msg:'Google が混み合っています。しばらくしてからもう一度お試しください';continue}
     if(!r.ok){if((r.status===400||r.status===401||r.status===403)&&/key/i.test(msg))throw new Error('API キーが正しくありません。設定し直してください');
-      if(r.status===429)throw new Error('今日の無料枠を使い切ったか、混み合っています。しばらくしてから、または ChatGPT を使ってください');
+      if(r.status===429){q429=msg;continue}// 無料枠はモデルごとに別なので、次のモデルで試す
       throw new Error('Gemini エラー('+r.status+'):'+msg)}
     const parts=(((j.candidates||[{}])[0]||{}).content||{}).parts||[];const out=parts.map(p=>p.text||'').join('').trim();
     if(!out)throw new Error('Gemini から回答がありませんでした。もう一度お試しください');return out}
+  if(q429)throw new Error((/per.?minute|PerMinute/i.test(q429)?'Gemini の「1 分あたりの無料枠」を超えました(長い会議の録音を送ると起きやすい)。':'Gemini の今日の無料枠を使い切ったようです。')+'しばらくしてから、または ChatGPT を使ってください(Google:'+q429.slice(0,120)+')');
   throw new Error(timedOut||!/model/i.test(last)?last:'使えるモデルが見つかりません:'+last)}
 async function getAudio(id){const r=await fetch('/api/meetings/'+id+'/audio');if(!r.ok)return null;const b=await r.blob();
   const d=await new Promise((ok,ng)=>{const fr=new FileReader();fr.onload=()=>ok(fr.result);fr.onerror=ng;fr.readAsDataURL(b)});
@@ -3023,7 +3024,7 @@ async function runGem(kind,ins){if(gemBusy)return;gemBusy=true;const id=doneId;s
       if($('#audChk').checked){$('#gemNote').innerHTML='<span class="spin"></span>録音を準備しています…';try{audio=await getAudio(id)}catch(e){audio=null}}
       $('#gemNote').innerHTML='<span class="spin"></span>Gemini がまとめています'+(audio?'(録音も聞いているので 2〜4 分)':'(1〜2分)')+'…';
       try{out=await gemCall(gem.key,await api('/api/meetings/'+id+'/prompt?lang=ja'+(audio?'&audio=1':'')),420000,audio)}
-      catch(e){if(!audio||/キー|無料枠/.test(e.message))throw e;  // 録音付きで失敗したら、文字起こしだけでもう一度
+      catch(e){if(!audio||/キー/.test(e.message))throw e;  // 録音付きで失敗したら、文字起こしだけでもう一度
         $('#gemNote').innerHTML='<span class="spin"></span>録音付きではまとめられなかったので、文字起こしだけでまとめています…';
         out=await gemCall(gem.key,await api('/api/meetings/'+id+'/prompt?lang=ja'),300000)}}
     await api('/api/meetings/'+id,{summary:out});gemBusy=false;
