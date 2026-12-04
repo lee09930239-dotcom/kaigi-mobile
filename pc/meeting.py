@@ -53,7 +53,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 MODEL_DIR = BASE / "models"
 REC_DIR = BASE / "recordings"
-BUILD = "2026-12-01e"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
+BUILD = "2026-12-04a"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
 # 一鍵更新:新版放在這裡(Josh 合併 PR 才會發布)
 UPDATE_BASE = "https://raw.githubusercontent.com/lee09930239-dotcom/kaigi-mobile/main/pc/"
 WRITE_LOG = BASE / "meta_writes.log"
@@ -765,9 +765,9 @@ class App:
                 repair_models()
                 sv, ja, vad, spk = ensure_models()
                 self.engine = Engine(sv, ja, vad, spk, self.threads)
-            self.set_status("idle", "")
+            self.engine_ready()
         except Exception as e:
-            self.set_status("error", f"音声認識モデルを読み込めませんでした:{e}\n→ 黒い画面を閉じて、models フォルダを削除してから start_*.bat をもう一度起動してください")
+            self.engine_failed(f"音声認識モデルを読み込めませんでした:{e}\n→ 黒い画面を閉じて、models フォルダを削除してから start_*.bat をもう一度起動してください")
             return
         threading.Thread(target=self.load_qwen, daemon=True).start()
         if self.want_translate:
@@ -800,7 +800,7 @@ class App:
 
     def qwen_sleep_later(self, since):
         time.sleep(QWEN_IDLE_SLEEP)
-        if self.status == "idle" and self.idle_since == since and self.qwen:
+        if self.status == "idle" and self.idle_since == since and self.qwen and not getattr(self, "local_busy", False):
             q, self.qwen = self.qwen, None
             self.qwen_status = "sleep"
             q.close()
@@ -835,6 +835,7 @@ class App:
     def state(self):
         s = {
             "status": self.status,
+            "can_start": self.can_start(),
             "message": self.message,
             "translator": self.translator_status,
             "local_ai": self.qwen_status,
@@ -850,7 +851,7 @@ class App:
         return s
 
     def publish_state(self):
-        self.hub.publish({"type": "state", "status": self.status, "message": self.message,
+        self.hub.publish({"type": "state", "status": self.status, "message": self.message, "can_start": self.can_start(),
                           "translator": self.translator_status})
 
     def devices(self):
@@ -859,7 +860,7 @@ class App:
 
     def start(self, name, mode, mic_name, speaker_name, my_mic_name=None, people=None, screenshots=False):
         with self.lock:
-            if self.status != "idle":
+            if not self.can_start():
                 raise RuntimeError("今は開始できません")
             com_init()
             now = dt.datetime.now()
@@ -952,11 +953,45 @@ class App:
             self.audio_q = None
             self.idle_since = time.time()
             threading.Thread(target=self.qwen_sleep_later, args=(self.idle_since,), daemon=True).start()
-            self.set_status("idle", "")
-        if claude_configured():
+            if self.engine is None and not getattr(self, "engine_error", None):
+                self.set_status("loading", "")  # 模型還沒好:回到載入中,好了會自動變成可以開始
+            elif self.engine is None:
+                self.set_status("error", self.engine_error)
+            else:
+                self.set_status("idle", "")
+        if claude_configured() and self.meeting.lines:
             threading.Thread(target=self.summarize, args=(self.meeting.id,), daemon=True).start()
 
+    def engine_ready(self):
+        """辨識模型載入完成:沒在錄音就變 idle;錄音中(模型還沒好就先開始錄)則維持錄音狀態"""
+        self.engine_error = None
+        if self.status == "loading":
+            self.set_status("idle", "")
+        else:
+            self.publish_state()
+
+    def engine_failed(self, msg):
+        self.engine_error = msg
+        if self.status == "loading":
+            self.set_status("error", msg)
+        else:
+            self.hub.publish({"type": "error", "message": msg})
+
+    def can_start(self):
+        """模型還在載入也可以先開始錄音(2026-12-04)"""
+        return self.status == "idle" or (self.status == "loading" and self.engine is None
+                                         and not getattr(self, "engine_error", None))
+
     def process(self, m, audio_q, start):
+        if self.engine is None:
+            # 模型還沒好:錄音照常寫進 wav,辨識用的聲音先排在 audio_q,模型好了再從頭處理
+            self.hub.publish({"type": "error", "message": "文字起こしの準備中です。録音はもう始まっています。準備ができたら最初から字幕を出します"})
+            while self.engine is None:
+                if self.stop_evt.is_set() or getattr(self, "engine_error", None):
+                    self.hub.publish({"type": "error", "message": "字幕の準備ができる前に終了しました。録音は保存済みです。あとで「認識し直す」で文字起こしできます"})
+                    return
+                time.sleep(0.3)
+            self.hub.publish({"type": "error", "message": "文字起こしの準備ができました。最初から字幕を出しています"})
         pipe = Pipeline(self, m, start)
         while True:
             try:
@@ -1133,6 +1168,30 @@ class App:
         except Exception as e:
             self.hub.publish({"type": "summary", "id": mid, "status": "error", "message": str(e)})
         finally:
+            self.summarizing.discard(mid)
+
+    def local_summarize(self, mid):
+        """機密モードの議事録作成(バックグラウンド)。進み具合は local_sum イベントで画面へ"""
+        with self.lock:
+            if mid in self.summarizing:
+                return
+            self.summarizing.add(mid)
+        self.local_busy = True
+        pub = lambda pct, text: self.hub.publish({"type": "local_sum", "id": mid, "status": "running", "pct": pct, "text": text})
+        try:
+            m = self.meeting if self.meeting and self.meeting.id == mid else Meeting(REC_DIR / mid)
+            out = local_minutes(self, m, pub)
+            m = self.meeting if self.meeting and self.meeting.id == mid else Meeting(REC_DIR / mid)
+            m.meta["summary"] = out
+            m.meta["out_lang"] = "ja"
+            m.meta["summary_by"] = "local"
+            m.meta.pop("zh", None)
+            m.save_meta()
+            self.hub.publish({"type": "local_sum", "id": mid, "status": "done", "summary": out})
+        except Exception as e:
+            self.hub.publish({"type": "local_sum", "id": mid, "status": "error", "message": str(e)})
+        finally:
+            self.local_busy = False
             self.summarizing.discard(mid)
 
     def summarize(self, mid, lang=None):
@@ -1823,7 +1882,7 @@ def stats_name(method, path):
 
 
 def stats_add(name):
-    if not STATS_URL or load_config().get("stats_off"):
+    if not STATS_URL or load_config().get("stats_off") or load_config().get("secret"):
         return
     name = re.sub(r"\d{8}-\d{6}", "*", name)[:40]
     now = time.time()
@@ -1981,6 +2040,78 @@ def claude_summarize(m, lang="ja"):
     if not key:
         raise RuntimeError("Gemini の API キーが設定されていません")
     return gemini_call(key, claude_prompt(m, "ja"))
+
+LOCAL_NOTE_SYS = ("あなたは会議メモ係です。渡された会議の文字起こし(一部分・自動認識で誤字あり)を読み、日本語で要点だけを箇条書きにしてください。"
+                  "決まったこと・数字・日付・型番・担当者・宿題(ToDo)・未確定事項を優先し、雑談や相づちは書かない。"
+                  "誰の発言か分かるときは先頭に話者名。1行1項目、最大12行。前置きは書かない。")
+LOCAL_FINAL_SYS = "あなたは会議の議事録を作るアシスタントです。指示された形式だけを日本語で出力してください。前置きや説明は書かないこと。"
+LOCAL_FINAL_FMT = """次の「会議の情報」「メモ」「部分ごとの要点」から議事録を作ってください。出力は次の形式そのまま:
+
+=====摘要=====
+- 会議全体の要点を3〜5行
+
+=====議事録=====
+**背景**
+- 会議の前提を1〜3点
+
+## 1. 結論
+- 決まったこと・次のアクション
+
+## 2. 情報共有
+- テーマごとに太字の小見出しを付けて箇条書き
+
+## 3. ToDo
+- 内容(期限)。担当が分かれば先頭に名前
+
+ルール:体言止めで簡潔に。数字・日付・型番は省略しない。不明確なことは「要確認」と書く。同じ内容を繰り返さない。メモに書かれた内容を最優先する。"""
+
+
+def local_minutes(app, m, progress):
+    """機密モード:このパソコンの Qwen だけで議事録を作る(文字起こし・メモは外部に送らない)。
+    Qwen は一度に読める量が少ないので、文字起こしを区切って要点を出し → 最後にまとめる"""
+    for _ in range(600):  # ローカル AI の起動待ち(最大 10 分。初回は約 2GB ダウンロード)
+        q = app.qwen
+        if q and q.healthy():
+            break
+        if app.qwen is None and app.qwen_status in ("sleep", "failed"):
+            threading.Thread(target=app.load_qwen, daemon=True).start()
+        progress(0, "このパソコンの AI を起動しています(初回のみ約 2GB ダウンロード)…")
+        time.sleep(1)
+    else:
+        raise RuntimeError("このパソコンの AI を起動できませんでした")
+    rows = [f"[{r.get('time', '')}] {m.speaker_name(r['sid'])}:{r.get('text', '')}" for r in m.sorted_lines()
+            if (r.get("text") or "").strip()]
+    if not rows:
+        raise RuntimeError("文字起こしがありません")
+    chunks, cur = [], ""
+    for r in rows:
+        if cur and len(cur) + len(r) > 2400:
+            chunks.append(cur)
+            cur = ""
+        cur += r + "\n"
+    chunks.append(cur)
+    notes = []
+    for i, c in enumerate(chunks):
+        progress(int(80 * i / len(chunks)), f"文字起こしを読んでいます({i + 1}/{len(chunks)})…")
+        notes.append(q.chat(LOCAL_NOTE_SYS, c, max_tokens=420, timeout=600))
+    joined = "\n".join(notes)
+    while len(joined) > 4000:  # 長い会議:要点をさらにまとめ直す
+        progress(85, "要点を整理しています…")
+        half = [joined[i:i + 3000] for i in range(0, len(joined), 3000)]
+        joined = "\n".join(q.chat(LOCAL_NOTE_SYS, h, max_tokens=420, timeout=600) for h in half)
+    meta = m.meta
+    info = [f"会議名:{meta.get('name', '')}",
+            f"日時:{meta.get('start', '')[:16].replace('T', ' ')}({fmt_duration(meta.get('duration', 0))})",
+            f"話者:{'、'.join(speaker_names(m))}", *style_lines(meta), "",
+            "■ メモ(会議中)", (meta.get("notes", "").strip() or "(なし)")[:1500],
+            "■ メモ(会議後)", (meta.get("notes_after", "").strip() or "(なし)")[:1500], "",
+            "■ 部分ごとの要点", joined]
+    progress(90, "議事録を書いています…")
+    out = q.chat(LOCAL_FINAL_SYS, LOCAL_FINAL_FMT + "\n\n----\n" + "\n".join(info), max_tokens=1400, timeout=900)
+    out = re.sub(r"^```\w*\n?|```$", "", out.strip()).strip()
+    if SEP_SUMMARY not in out:
+        out = SEP_SUMMARY + "\n" + out
+    return out
 
 
 def parse_check(text):
@@ -2355,7 +2486,9 @@ def make_handler(app):
                 if path == "/api/gemini":
                     key = load_config().get("gemini_key", "")
                     cfg = load_config()
-                    return self.send(200, {"configured": bool(key), "url": GEMINI_KEY_URL, "key": key,
+                    if cfg.get("secret"):  # 機密モード:ブラウザにキーを渡さない(Gemini を使わない)
+                        key = ""
+                    return self.send(200, {"configured": bool(key), "url": GEMINI_KEY_URL, "key": key, "secret": bool(cfg.get("secret")),
                                            "style": {"length": cfg.get("length", "short"), "style_note": cfg.get("style_note", "")}})
                 if path == "/events":
                     return self.events()
@@ -2438,6 +2571,17 @@ def make_handler(app):
                         return self.send(400, {"error": str(e)})
                     threading.Thread(target=lambda: (time.sleep(1.0), os._exit(3)), daemon=True).start()
                     return self.send(200, {"ok": True})
+                if m := re.fullmatch(r"/api/meetings/([\d-]+)/local_summary", path):
+                    self.meeting(m[1])
+                    threading.Thread(target=app.local_summarize, args=(m[1],), daemon=True).start()
+                    return self.send(200, {"ok": True})
+                if path == "/api/secret":  # 機密モード:AI は PC 内だけ、利用統計も送らない
+                    cfg = load_config()
+                    cfg["secret"] = bool(self.body().get("on"))
+                    if cfg["secret"]:
+                        cfg["stats_off"] = True
+                    save_config(cfg)
+                    return self.send(200, {"on": cfg["secret"]})
                 if m := re.fullmatch(r"/api/meetings/([\d-]+)/revise_prompt", path):
                     mt = self.meeting(m[1])
                     d = self.body()
@@ -2653,6 +2797,7 @@ button.copied{background:#1e8e3e!important;color:#fff!important;border-color:#1e
   </div>
   <h2 style="display:flex;justify-content:space-between;align-items:baseline">過去の会議 </h2>
   <div class="card list" id="meetings"><div class="note">まだ記録がありません</div></div>
+  <p class="note" style="margin-top:14px"><label><input type="checkbox" id="secOn" style="width:auto"> 🔒 機密モード:AI(要点・議事録)はこのパソコンの中だけで動かし、文字起こし・メモ・録音・利用統計を外部に一切送らない(Gemini・ChatGPT は使いません。議事録は遅く、精度も少し下がります)</label></p>
   <p class="note" style="margin-top:14px"><label><input type="checkbox" id="statsOn" checked> 改善のため、使った機能の回数だけを開発者に送る(会議の内容・文字・音声は一切送りません)</label></p>
   <details class="card" id="gemBox" style="margin-top:18px">
     <summary style="cursor:pointer;font-weight:bold">☁ オプション:Gemini(Google の AI)で要点・議事録を自動作成 <span id="gemState" class="note" style="font-weight:normal"></span></summary>
@@ -2713,6 +2858,8 @@ button.copied{background:#1e8e3e!important;color:#fff!important;border-color:#1e
       <textarea id="styleNote" style="min-height:56px;margin-top:6px" placeholder="例:ToDo は表にする / 先方の発言を中心に / 社外に出せる書き方で / 敬体(です・ます)で"></textarea></details>
     <div id="gemOn"><div class="row2"><button id="gemBtn" class="primary">✨ 自動でまとめる(Gemini)</button></div>
       <div class="note" id="gemNote">会議が終わると自動でまとめます。1〜2分で下に議事録が出ます。</div></div>
+    <div id="locOn" class="hidden"><div class="row2"><button id="locBtn" class="primary">🔒 PC 内でまとめる</button></div>
+      <div class="note" id="locNote">機密モード:このパソコンの AI だけでまとめます。外部には送りません(1 時間の会議で 15〜30 分ほど)。</div></div>
     <div id="gemOff" class="note">Gemini を設定すると、ボタン1つで自動でまとめられ、この画面の中で直せます(無料)。<a href="#" class="openGem">Gemini を設定する</a></div>
     <details id="gptBox" style="margin:8px 0 0"><summary>ChatGPT を使う(コピー&貼り付け)</summary>
       <div class="row2"><button id="copyBtn">📋 ChatGPT 用にコピー</button>
@@ -2985,10 +3132,22 @@ async function openDone(id,justEnded){doneId=id;const m=await api('/api/meetings
   $('#lenSel').value=m.length||cfg.length||'short';$('#styleNote').value=m.style_note!=null?m.style_note:(cfg.style_note||'');
   $('#styleBox').open=!!$('#styleNote').value.trim();$('#spkN').value=m.people||'';
   $('#audWrap').classList.toggle('hidden',!gem.configured);$('#revBtn').classList.toggle('hidden',!gem.configured);$('#revNote').textContent='';
-  $('#gemOn').classList.toggle('hidden',!gem.configured);$('#gemOff').classList.toggle('hidden',gem.configured);$('#gptBox').open=!gem.configured;
+  $('#gemOn').classList.toggle('hidden',!gem.configured);$('#gemOff').classList.toggle('hidden',gem.configured||gem.secret);$('#gptBox').open=!gem.configured&&!gem.secret;
+  $('#gptBox').classList.toggle('hidden',!!gem.secret);$('#revGpt').classList.toggle('hidden',!!gem.secret);$('#locOn').classList.toggle('hidden',!gem.secret);setLoc(locBusy===id?'running':null);
   setGem(gemBusy?'running':null);syncNeeds();renderPreview();$('#done').showModal();
   setTx(importing===id||busyId===id||!(m.lines&&m.lines.length));if(!importing&&busyId!==id&&!(m.lines&&m.lines.length))$('#txNote').textContent='⚠ 文字起こしがありません(音声を認識できませんでした)';
-  if(justEnded&&gem.configured&&!m.summary&&!m.imported)runGem('sum')}
+  if(justEnded&&gem.configured&&!m.summary&&!m.imported)runGem('sum');
+  if(justEnded&&gem.secret&&!m.summary&&!m.imported&&m.lines&&m.lines.length)runLocal()}
+// ---- 機密モード:このパソコンの AI だけで議事録を作る ----
+let locBusy=null;
+function setLoc(st,msg){$('#locBtn').disabled=st==='running';
+  $('#locBtn').textContent=$('#doneSummary').value.trim()?'🔒 もう一度 PC 内でまとめる':'🔒 PC 内でまとめる';
+  if(st==='error')$('#locNote').innerHTML='<span style="color:#991b1b"><b>まとめられませんでした:</b>'+esc(msg||'')+'</span>';
+  else if(st!=='running')$('#locNote').textContent='機密モード:このパソコンの AI だけでまとめます。外部には送りません(1 時間の会議で 15〜30 分ほど)。'}
+async function runLocal(){if(locBusy)return;try{await saveDone()}catch(e){}locBusy=doneId;setLoc('running');
+  $('#locNote').innerHTML='<span class="spin"></span>準備しています…';
+  try{await api('/api/meetings/'+doneId+'/local_summary',{})}catch(e){locBusy=null;setLoc('error',e.message)}}
+$('#locBtn').onclick=()=>{if($('#doneSummary').value.trim()&&!confirm('今の議事録を作り直しますか?(上書きされます)'))return;runLocal()};
 let gem={configured:false,url:'',key:''},gemBusy=false;
 let GEM_MODELS=['gemini-flash-latest','gemini-3.8-flash','gemini-flash-lite-latest'],gemThink=true,gemListed='';
 const GEM_NET='このパソコンのネットワークから Google AI(generativelanguage.googleapis.com)に接続できません。会社のネットワーク(ファイアウォール・プロキシ)で止められている可能性が高いです。スマホのテザリングにつないで試すか、社内の IT 担当に上のアドレスへの接続許可を依頼してください';
@@ -3142,6 +3301,9 @@ $('#spkBtn').onclick=async()=>{if(!confirm('話者を分け直しますか?(字�
 // ---- 一鍵更新 ----
 const UPD={};
 api('/api/stats').then(g=>{$('#statsOn').checked=g.on}).catch(()=>{});
+api('/api/gemini').then(g=>{$('#secOn').checked=!!g.secret;$('#statsOn').disabled=!!g.secret}).catch(()=>{});
+$('#secOn').onchange=async e=>{const on=e.target.checked;try{await api('/api/secret',{on});gem=await api('/api/gemini');$('#statsOn').disabled=on;if(on)$('#statsOn').checked=false;
+  toast(on?'🔒 機密モード:AI はこのパソコンの中だけで動きます':'機密モードを解除しました')}catch(err){toast(err.message);e.target.checked=!on}};
 function ev(n){fetch('/api/stats/ev',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({f:n})}).catch(()=>{})}
 document.addEventListener('click',e=>{const b=e.target.closest('button,a.openGem');if(!b)return;
   if(b.closest('#revChips'))return ev('revChip'+[...b.parentNode.children].indexOf(b));
@@ -3164,7 +3326,7 @@ async function refresh(){state=await api('/api/state');applyState()}
 function applyState(){
   $('#loading').classList.toggle('hidden',state.status!=='loading'&&state.status!=='error');
   if(state.status==='error')$('#loading').textContent=state.message;
-  $('#startBtn').disabled=state.status!=='idle';$('#importOpen').disabled=state.status!=='idle';
+  $('#startBtn').disabled=!(state.status==='idle'||(state.status==='loading'&&state.can_start));$('#importOpen').disabled=state.status!=='idle';
   if(state.status==='processing')$('#loading').classList.remove('hidden'),$('#loading').textContent='認識し直し中です。終わるまで新しい録音はできません';
   $('#trNote').textContent={loading:'翻訳モデルを読み込み中(1分ほど)。読み込み前は原文だけ表示されます',failed:'翻訳モデルを読み込めませんでした。原文だけ表示します',off:'翻訳はオフです',ready:'中国語・英語の発言は自動で日本語訳がつきます'}[state.translator]||'';
   if(state.status==='recording'&&state.meeting&&cur!==state.meeting.id)showRec(state.meeting);
@@ -3178,6 +3340,10 @@ es.onmessage=ev=>{const e=JSON.parse(ev.data);
   else if(e.type==='speakers'){speakers=e.speakers;if(cur)refreshNames()}
   else if(e.type==='error')toast(e.message);
   else if(e.type==='paused')setPaused(e.paused);
+  else if(e.type==='local_sum'){if(e.status!=='running')locBusy=null;
+    if(e.id===doneId&&$('#done').open){if(e.status==='running')$('#locNote').innerHTML='<span class="spin"></span>'+esc(e.text)+(e.pct?' '+e.pct+'%':'');
+      else if(e.status==='done'){$('#doneSummary').value=e.summary;sumDirty=false;syncNeeds();renderPreview();setLoc(null);setGem(null);toast('議事録ができました(PC 内で作成)')}
+      else setLoc('error',e.message)}}
   else if(e.type==='summary'&&e.id===doneId&&$('#done').open){
     if(e.status==='done'){$('#doneSummary').value=e.summary;$('#revText').value='';sumDirty=false;syncNeeds();renderPreview();setGem(null);
       if(e.via==='clip')$('#revNote').textContent='✓ ChatGPT の回答を取り込みました';toast(e.via==='clip'?'✓ ChatGPT の回答を取り込みました':'議事録を更新しました')}
