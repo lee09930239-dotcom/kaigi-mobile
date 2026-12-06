@@ -1,0 +1,67 @@
+name: Gemini 改程式
+# 用法：在 Issue 寫好要改什麼，然後在該 Issue 留言「/gemini」（可在後面補充說明）。
+# 只有 repo 擁有者的留言會觸發。Gemini 在雲端改程式 → 自動檢查 → 推到 gemini/ 分支並開 PR（不會碰 main）。
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+concurrency:
+  group: gemini-${{ github.event.issue.number }}
+jobs:
+  task:
+    if: >-
+      !github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/gemini') &&
+      github.event.comment.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # 改程式時沒有推送權限
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Gemini 修改
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TASK_TITLE: ${{ github.event.issue.title }}
+          TASK_BODY: ${{ github.event.issue.body }}
+          TASK_COMMENT: ${{ github.event.comment.body }}
+        run: node .github/code-check/gemini-edit.mjs
+      - name: 檢查並開 PR
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.event.issue.number }}
+          TITLE: ${{ github.event.issue.title }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          SUMMARY="$(cat /tmp/gemini-summary.txt 2>/dev/null || true)"; ERR="$(cat /tmp/gemini-error.txt 2>/dev/null || true)"
+          say() { printf '%s\n\n---\n_自動產生（Gemini 改程式流程）· [執行紀錄](%s)_\n' "$1" "$RUN_URL" > /tmp/c.md; gh api "repos/$REPO/issues/$N/comments" -F body=@/tmp/c.md > /dev/null; }
+          git checkout -- .github 2>/dev/null || true
+          git clean -fdq .gemini .github gemini-artifacts 2>/dev/null || true
+          if [ -z "$(git status --porcelain)" ]; then
+            say "🤖 Gemini 沒有改任何檔案。${SUMMARY:+ 說明：$SUMMARY}${ERR:+ 錯誤：$ERR}"
+            exit 0
+          fi
+          # 有「拆檔再合併」的 repo：改完 src 後重新產生合併檔
+          if [ -f build.js ] && [ -d src/parts ]; then node build.js || true; fi
+          if [ -f line-bot/build.js ]; then node line-bot/build.js || true; fi
+          if node .github/code-check/check.mjs > /tmp/check.txt 2>&1; then ok='✅ 程式檢查通過'; else ok='❌ 程式檢查有問題，見 PR'; fi
+          rm -f code-check-report.md
+          B="gemini/issue-$N-$GITHUB_RUN_NUMBER"
+          git config user.name "gemini-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q -b "$B" && git add -A && git commit -qm "Gemini：#$N $TITLE"
+          git push -q "https://x-access-token:${GH_TOKEN}@github.com/$REPO.git" "$B"
+          { echo "Closes #$N"; echo; echo "### Gemini 說明"; echo "${SUMMARY:-（無）}"; echo; cat /tmp/check.txt; echo; echo "_Gemini 自動修改。合併前請 Claude 審查。_"; } > /tmp/pr.md
+          if url=$(gh api "repos/$REPO/pulls" -f title="Gemini：$TITLE" -f head="$B" -f base=main -F body=@/tmp/pr.md --jq .html_url 2>/tmp/pr.err); then
+            say "🤖 Gemini 改好了：$url（$ok）"
+          else
+            say "🤖 Gemini 改好並推到分支 \`$B\`（$ok），但自動開 PR 失敗（要到 Settings → Actions → General 勾選「Allow GitHub Actions to create and approve pull requests」）。手動開 PR：https://github.com/$REPO/compare/main...$B"
+          fi

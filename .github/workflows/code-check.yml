@@ -1,0 +1,51 @@
+name: 程式檢查
+# 每次 PR 都檢查（不用 AI）；有 GEMINI_API_KEY 時再請 Gemini 看改動。
+# 每週五 20:15（日本時間）檢查 main，有問題就開 Issue（GitHub 會通知你）。
+on:
+  pull_request:
+  schedule:
+    - cron: '15 11 * * 5'
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: 語法與明顯錯誤檢查
+        id: check
+        continue-on-error: true
+        run: node .github/code-check/check.mjs
+      - name: Gemini 審查（PR）
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node .github/code-check/review.mjs
+          if [ -f gemini-review.md ]; then
+            gh api repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments -F body=@gemini-review.md > /dev/null
+          fi
+      - name: 每週檢查有問題就開 Issue
+        if: github.event_name != 'pull_request' && steps.check.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/${{ github.repository }}/issues?state=open&per_page=100" --jq '[.[] | select(.title | startswith("每週程式檢查"))] | length')
+          if [ "$n" = "0" ]; then
+            gh api repos/${{ github.repository }}/issues -f title="每週程式檢查：main 有問題（$(date +%m/%d)）" -F body=@code-check-report.md > /dev/null
+          fi
+      - name: 結果
+        if: steps.check.outcome == 'failure'
+        run: exit 1
