@@ -53,7 +53,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 MODEL_DIR = BASE / "models"
 REC_DIR = BASE / "recordings"
-BUILD = "2026-12-04a"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
+BUILD = "2026-12-07b"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
 # 一鍵更新:新版放在這裡(Josh 合併 PR 才會發布)
 UPDATE_BASE = "https://raw.githubusercontent.com/lee09930239-dotcom/kaigi-mobile/main/pc/"
 WRITE_LOG = BASE / "meta_writes.log"
@@ -66,7 +66,7 @@ SPK_URL = f"{GH}/speaker-recongition-models/{SPK_NAME}"
 JA_NAME = "sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8"
 JA_URL = f"{GH}/asr-models/{JA_NAME}.tar.bz2"
 MT_MODEL = "facebook/nllb-200-distilled-600M"
-NLLB_LANG = {"en": "eng_Latn", "zh": "zho_Hant", "yue": "zho_Hant"}  # 中国語・英語 → 日本語(日本語は訳さない)
+NLLB_LANG = {"en": "eng_Latn", "zh": "zho_Hant", "yue": "zho_Hant", "ja": "jpn_Jpan"}  # 中国語・英語 → 日本語(日本語は訳さない)
 LANG_LABEL = {"ja": "日", "zh": "中", "yue": "広", "en": "英", "ko": "韓"}
 
 QWEN_REPO = "Qwen/Qwen2.5-3B-Instruct-GGUF"
@@ -457,7 +457,7 @@ class Translator:
         self.s2t = opencc.OpenCC("s2twp")
 
     def __call__(self, text, lang):
-        to_ja = True
+        to_ja = lang != "ja"
         core = re.sub(r"[\s,，。.!?！？]|對|是|好|嗯|喔|那個|就是", "", text)
         if len(core) < 4:
             return ""  # 附和、太短的句子不翻,避免亂翻
@@ -1447,7 +1447,8 @@ class Pipeline:
             self.app.hub.publish({"type": "line", **r})
             print(f"[{r['time']}] {m.speaker_name(sid)} ({lang}) {text}")
         if self.app.translator and lang in NLLB_LANG:
-            self.tr_q.put(r)
+            if lang != "ja" or load_config().get("translate_ja"):
+                self.tr_q.put(r)
 
     def translate_worker(self):
         while True:
@@ -2483,6 +2484,13 @@ def make_handler(app):
                     (mt.dir / fname).write_bytes(data)
                     disp = "attachment; filename*=UTF-8''" + urllib.parse.quote(fname)
                     return self.send(200, data, "application/pdf", {"Content-Disposition": disp})
+                if path == "/api/config":
+                    cfg = load_config()
+                    body = self.body()
+                    if "translate_ja" in body:
+                        cfg["translate_ja"] = bool(body["translate_ja"])
+                    save_config(cfg)
+                    return self.send(200, {"ok": True})
                 if path == "/api/gemini":
                     key = load_config().get("gemini_key", "")
                     cfg = load_config()
