@@ -53,7 +53,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 MODEL_DIR = BASE / "models"
 REC_DIR = BASE / "recordings"
-BUILD = "2026-12-04a"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
+BUILD = "2026-12-07b"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
 # 一鍵更新:新版放在這裡(Josh 合併 PR 才會發布)
 UPDATE_BASE = "https://raw.githubusercontent.com/lee09930239-dotcom/kaigi-mobile/main/pc/"
 WRITE_LOG = BASE / "meta_writes.log"
@@ -66,7 +66,7 @@ SPK_URL = f"{GH}/speaker-recongition-models/{SPK_NAME}"
 JA_NAME = "sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8"
 JA_URL = f"{GH}/asr-models/{JA_NAME}.tar.bz2"
 MT_MODEL = "facebook/nllb-200-distilled-600M"
-NLLB_LANG = {"en": "eng_Latn", "zh": "zho_Hant", "yue": "zho_Hant"}  # 中国語・英語 → 日本語(日本語は訳さない)
+NLLB_LANG = {"en": "eng_Latn", "zh": "zho_Hant", "yue": "zho_Hant", "ja": "jpn_Jpan"}  # 中国語・英語 → 日本語(日本語→中国語は設定 translate_ja が on のときだけ)
 LANG_LABEL = {"ja": "日", "zh": "中", "yue": "広", "en": "英", "ko": "韓"}
 
 QWEN_REPO = "Qwen/Qwen2.5-3B-Instruct-GGUF"
@@ -457,7 +457,7 @@ class Translator:
         self.s2t = opencc.OpenCC("s2twp")
 
     def __call__(self, text, lang):
-        to_ja = True
+        to_ja = lang != "ja"
         core = re.sub(r"[\s,，。.!?！？]|對|是|好|嗯|喔|那個|就是", "", text)
         if len(core) < 4:
             return ""  # 附和、太短的句子不翻,避免亂翻
@@ -1447,7 +1447,8 @@ class Pipeline:
             self.app.hub.publish({"type": "line", **r})
             print(f"[{r['time']}] {m.speaker_name(sid)} ({lang}) {text}")
         if self.app.translator and lang in NLLB_LANG:
-            self.tr_q.put(r)
+            if lang != "ja" or load_config().get("translate_ja"):
+                self.tr_q.put(r)
 
     def translate_worker(self):
         while True:
@@ -2503,6 +2504,13 @@ def make_handler(app):
             if path.startswith("/api/") and not path.startswith("/api/stats"):
                 stats_add(stats_name("POST", path))
             try:
+                if path == "/api/config":  # 日本語→中国語の翻訳 on/off(body が空なら今の設定を返すだけ)
+                    cfg = load_config()
+                    body = self.body()
+                    if "translate_ja" in body:
+                        cfg["translate_ja"] = bool(body["translate_ja"])
+                        save_config(cfg)
+                    return self.send(200, {"ok": True, "translate_ja": bool(cfg.get("translate_ja"))})
                 if path == "/api/stats/ev":  # 画面のボタン名(id)だけ。文字・内容は送らない
                     f = str(self.body().get("f", ""))
                     if re.fullmatch(r"[A-Za-z0-9_-]{1,30}", f):
@@ -2798,6 +2806,7 @@ button.copied{background:#1e8e3e!important;color:#fff!important;border-color:#1e
   <h2 style="display:flex;justify-content:space-between;align-items:baseline">過去の会議 </h2>
   <div class="card list" id="meetings"><div class="note">まだ記録がありません</div></div>
   <p class="note" style="margin-top:14px"><label><input type="checkbox" id="secOn" style="width:auto"> 🔒 機密モード:AI(要点・議事録)はこのパソコンの中だけで動かし、文字起こし・メモ・録音・利用統計を外部に一切送らない(Gemini・ChatGPT は使いません。議事録は遅く、精度も少し下がります)</label></p>
+  <p class="note" style="margin-top:14px"><label><input type="checkbox" id="trJa"> 日本語も中国語に翻訳する</label></p>
   <p class="note" style="margin-top:14px"><label><input type="checkbox" id="statsOn" checked> 改善のため、使った機能の回数だけを開発者に送る(会議の内容・文字・音声は一切送りません)</label></p>
   <details class="card" id="gemBox" style="margin-top:18px">
     <summary style="cursor:pointer;font-weight:bold">☁ オプション:Gemini(Google の AI)で要点・議事録を自動作成 <span id="gemState" class="note" style="font-weight:normal"></span></summary>
@@ -3301,6 +3310,8 @@ $('#spkBtn').onclick=async()=>{if(!confirm('話者を分け直しますか?(字�
 // ---- 一鍵更新 ----
 const UPD={};
 api('/api/stats').then(g=>{$('#statsOn').checked=g.on}).catch(()=>{});
+api('/api/config',{}).then(g=>{$('#trJa').checked=!!g.translate_ja}).catch(()=>{});
+$('#trJa').onchange=e=>api('/api/config',{translate_ja:e.target.checked}).catch(()=>{});
 api('/api/gemini').then(g=>{$('#secOn').checked=!!g.secret;$('#statsOn').disabled=!!g.secret}).catch(()=>{});
 $('#secOn').onchange=async e=>{const on=e.target.checked;try{await api('/api/secret',{on});gem=await api('/api/gemini');$('#statsOn').disabled=on;if(on)$('#statsOn').checked=false;
   toast(on?'🔒 機密モード:AI はこのパソコンの中だけで動きます':'機密モードを解除しました')}catch(err){toast(err.message);e.target.checked=!on}};
