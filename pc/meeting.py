@@ -53,7 +53,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 MODEL_DIR = BASE / "models"
 REC_DIR = BASE / "recordings"
-BUILD = "2026-12-07b"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
+BUILD = "2026-12-07c"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
 # 一鍵更新:新版放在這裡(Josh 合併 PR 才會發布)
 UPDATE_BASE = "https://raw.githubusercontent.com/lee09930239-dotcom/kaigi-mobile/main/pc/"
 WRITE_LOG = BASE / "meta_writes.log"
@@ -2806,8 +2806,8 @@ button.copied{background:#1e8e3e!important;color:#fff!important;border-color:#1e
   <h2 style="display:flex;justify-content:space-between;align-items:baseline">過去の会議 </h2>
   <div class="card list" id="meetings"><div class="note">まだ記録がありません</div></div>
   <p class="note" style="margin-top:14px"><label><input type="checkbox" id="secOn" style="width:auto"> 🔒 機密モード:AI(要点・議事録)はこのパソコンの中だけで動かし、文字起こし・メモ・録音・利用統計を外部に一切送らない(Gemini・ChatGPT は使いません。議事録は遅く、精度も少し下がります)</label></p>
-  <p class="note" style="margin-top:14px"><label><input type="checkbox" id="trJa"> 日本語も中国語に翻訳する</label></p>
-  <p class="note" style="margin-top:14px"><label><input type="checkbox" id="statsOn" checked> 改善のため、使った機能の回数だけを開発者に送る(会議の内容・文字・音声は一切送りません)</label></p>
+  <p class="note" style="margin-top:14px"><label><input type="checkbox" id="trJa" style="width:auto"> 日本語も中国語に翻訳する</label></p>
+  <p class="note" style="margin-top:14px"><label><input type="checkbox" id="statsOn" checked style="width:auto"> 改善のため、使った機能の回数だけを開発者に送る(会議の内容・文字・音声は一切送りません)</label></p>
   <details class="card" id="gemBox" style="margin-top:18px">
     <summary style="cursor:pointer;font-weight:bold">☁ オプション:Gemini(Google の AI)で要点・議事録を自動作成 <span id="gemState" class="note" style="font-weight:normal"></span></summary>
     <div class="banner" style="margin:12px 0;background:#fff7ed;border-color:#fdba74">
