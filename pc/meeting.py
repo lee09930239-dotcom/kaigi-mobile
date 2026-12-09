@@ -16,7 +16,7 @@
 # ]
 # ///
 """
-会議字幕(お客様向け・Gemini 優先、ChatGPT にも貼り付け可)
+KaigiNote(お客様向け・Gemini 優先、ChatGPT にも貼り付け可)
 
 start.bat をダブルクリックすると http://localhost:8765 が開きます。
 - 「オンライン会議」または「対面」を選んで開始
@@ -53,7 +53,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 MODEL_DIR = BASE / "models"
 REC_DIR = BASE / "recordings"
-BUILD = "2026-12-07c"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
+BUILD = "2026-12-09a"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
 # 一鍵更新:新版放在這裡(Josh 合併 PR 才會發布)
 UPDATE_BASE = "https://raw.githubusercontent.com/lee09930239-dotcom/kaigi-mobile/main/pc/"
 WRITE_LOG = BASE / "meta_writes.log"
@@ -2670,7 +2670,7 @@ def make_handler(app):
 
 PAGE = r"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>会議字幕</title>
+<title>KaigiNote</title>
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--text:#1d2329;--muted:#6b7480;--line:#e3e6ea;--accent:#2563eb;--rec:#dc2626;--go:#16a34a;--tr:#9a6700}
 *{box-sizing:border-box}
@@ -2780,7 +2780,7 @@ button.copied{background:#1e8e3e!important;color:#fff!important;border-color:#1e
 
 <!-- スタート画面 -->
 <div id="home" class="wrap">
-  <h1>会議字幕 <span id="buildTag" style="font-size:12px;color:var(--muted);font-weight:normal"></span></h1>
+  <h1>KaigiNote <span id="buildTag" style="font-size:12px;color:var(--muted);font-weight:normal"></span></h1>
   <div id="upBanner" class="banner hidden"><b>新しいバージョンがあります</b> <span id="upNotes"></span>
     <div class="row2"><button id="upBtn" class="primary">⟳ 今すぐ更新</button></div>
     <div class="note">録音・議事録・設定はそのまま残ります。更新は 30 秒ほどで終わり、画面は自動で読み直されます。</div></div>
@@ -3371,7 +3371,7 @@ loadDevices();refresh();
 # ---------- 主程式 ----------
 
 def main():
-    ap = argparse.ArgumentParser(description="会議字幕")
+    ap = argparse.ArgumentParser(description="KaigiNote")
     ap.add_argument("--no-translate", action="store_true", help="翻訳をオフにする")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--threads", type=int, default=2, help="辨識用 CPU 執行緒數")
@@ -3382,7 +3382,7 @@ def main():
     try:
         server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(app))
     except OSError:
-        print(f"\n会議字幕がすでに起動しています(port {args.port} 使用中)。")
+        print(f"\nKaigiNote がすでに起動しています(port {args.port} 使用中)。")
         print("ほかの黒いウィンドウを閉じるか、再起動してから start.bat をダブルクリックしてください。")
         input("Enter キーで閉じます…")
         return
@@ -3393,7 +3393,7 @@ def main():
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://localhost:{args.port}"
-    print(f"会議字幕を起動しました:{url}\nこのウィンドウを閉じるか Ctrl+C で終了します\n", flush=True)
+    print(f"KaigiNote を起動しました:{url}\nこのウィンドウを閉じるか Ctrl+C で終了します\n", flush=True)
     flag = BASE / "updated.flag"
     if flag.exists() and time.time() - flag.stat().st_mtime < 120:  # 更新で再起動したときは、開いている画面がそのまま読み直すので新しいタブは開かない
         flag.unlink(missing_ok=True)
