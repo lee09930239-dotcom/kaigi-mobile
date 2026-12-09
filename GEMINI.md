@@ -8,5 +8,5 @@
 - 改完用一兩句繁體中文說明改了什麼。
 
 ## 這個 repo
-- `index.html`＝會議字幕手機版。
+- `index.html`＝KaigiNote 手機版。
 - `pc/meeting.py`＝客戶版電腦工具：改了要把檔案開頭的 BUILD 和 `pc/version.json` 一起改成新版號（YYYY-MM-DDx）。檔案很大，只改指定函式。
