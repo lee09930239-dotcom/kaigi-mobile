@@ -1883,7 +1883,7 @@ def stats_customer_code():
         if p.exists():
             line = p.read_text(encoding="utf-8").splitlines()
             if line:
-                s = re.sub(r"[^A-Za-z0-9_\-]?", "", line[0].strip())[:20]
+                s = re.sub(r"[^A-Za-z0-9_-]", "", line[0].strip())[:20]
                 if s:
                     return s
     except Exception:
