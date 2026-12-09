@@ -53,7 +53,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 MODEL_DIR = BASE / "models"
 REC_DIR = BASE / "recordings"
-BUILD = "2026-12-09a"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
+BUILD = "2026-12-09b"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
 # 一鍵更新:新版放在這裡(Josh 合併 PR 才會發布)
 UPDATE_BASE = "https://raw.githubusercontent.com/lee09930239-dotcom/kaigi-mobile/main/pc/"
 WRITE_LOG = BASE / "meta_writes.log"
@@ -1877,6 +1877,20 @@ def stats_uid():
     return u
 
 
+def stats_customer_code():
+    p = BASE / "customer.txt"
+    try:
+        if p.exists():
+            line = p.read_text(encoding="utf-8").splitlines()
+            if line:
+                s = re.sub(r"[^A-Za-z0-9_\-]?", "", line[0].strip())[:20]
+                if s:
+                    return s
+    except Exception:
+        pass
+    return ""
+
+
 def stats_name(method, path):
     # 会議 ID(日時)を * に置き換えて、同じ機能を 1 つにまとめる(内容・名前は送らない)
     return (method + " " + re.sub(r"^/api/meetings/[^/]+", "/api/meetings/*", path))[:40]
@@ -1904,7 +1918,14 @@ def _stats_loop():
             continue
         try:
             u = stats_uid()
-            body = json.dumps({"items": [{"p": STATS_PRODUCT, "f": n, "u": u, "b": BUILD} for n in items]}).encode()
+            c = stats_customer_code()
+            it_list = []
+            for n in items:
+                item = {"p": STATS_PRODUCT, "f": n, "u": u, "b": BUILD}
+                if c:
+                    item["c"] = c
+                it_list.append(item)
+            body = json.dumps({"items": it_list}).encode()
             urllib.request.urlopen(urllib.request.Request(STATS_URL, data=body, headers={"Content-Type": "text/plain"}), timeout=15).read()
         except Exception:
             pass
