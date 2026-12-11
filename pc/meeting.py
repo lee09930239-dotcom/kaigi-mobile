@@ -53,7 +53,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 MODEL_DIR = BASE / "models"
 REC_DIR = BASE / "recordings"
-BUILD = "2026-12-09b"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
+BUILD = "2026-12-11a"  # 用來確認電腦上跑的是哪一版(一鍵更新也用這個比對)
 # 一鍵更新:新版放在這裡(Josh 合併 PR 才會發布)
 UPDATE_BASE = "https://raw.githubusercontent.com/lee09930239-dotcom/kaigi-mobile/main/pc/"
 WRITE_LOG = BASE / "meta_writes.log"
@@ -775,10 +775,24 @@ class App:
                 print("翻訳モデルを読み込み中(1分ほど。初回のみ約 2.5GB ダウンロード)...", flush=True)
                 self.translator = Translator()
                 self.translator_status = "ready"
+                self.translate_backlog()
             except Exception as e:
                 print(f"翻訳モデルを読み込めませんでした。原文のみ表示します:{e}")
                 self.translator_status = "failed"
             self.publish_state()
+
+    def translate_backlog(self):
+        """翻訳モデルより先に録音が始まっていたとき、それまでの発言(最大 40 行)をあとから訳す(2026-12-11)"""
+        try:
+            pipe = getattr(self, "pipe", None)
+            if not pipe or not pipe.live or self.status != "recording":
+                return
+            rows = [r for r in pipe.m.sorted_lines() if r.get("text") and not r.get("zh") and r.get("lang") in NLLB_LANG
+                    and r.get("lang") != "ja"]
+            for r in rows[-40:]:
+                pipe.tr_q.put(dict(r))
+        except Exception as e:
+            print(f"未翻訳の発言の再翻訳に失敗:{e}", flush=True)
 
     def load_qwen(self):
         if not self.qwen_lock.acquire(blocking=False):
@@ -993,6 +1007,7 @@ class App:
                 time.sleep(0.3)
             self.hub.publish({"type": "error", "message": "文字起こしの準備ができました。最初から字幕を出しています"})
         pipe = Pipeline(self, m, start)
+        self.pipe = pipe
         while True:
             try:
                 track, x = audio_q.get(timeout=0.3)
@@ -1266,13 +1281,24 @@ TERMS_PATH = BASE / "對照表.txt"  # 「台灣說法=日文說法」,翻譯後
 _terms = {"mtime": None, "rows": []}
 
 
+def read_text_any(path):
+    """お客様がメモ帳などで編集した文字ファイルを読む。UTF-8 でなくても(Shift-JIS など)読めるようにする(2026-12-11)"""
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "cp932", "big5"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            pass
+    return raw.decode("utf-8", errors="replace")
+
+
 def load_terms():
     """讀 對照表.txt(改過才重讀)。回傳 [(台灣說法list, 日文說法list)]"""
     try:
         mt = TERMS_PATH.stat().st_mtime
         if mt != _terms["mtime"]:
             rows = []
-            for line in TERMS_PATH.read_text(encoding="utf-8-sig").splitlines():
+            for line in read_text_any(TERMS_PATH).splitlines():
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
                     tw, ja = line.split("=", 1)
@@ -1281,7 +1307,9 @@ def load_terms():
                     if tw and ja:
                         rows.append((tw, ja))
             _terms.update(mtime=mt, rows=rows)
-    except OSError:
+    except Exception as e:  # 壊れたファイルでも字幕・翻訳は止めない
+        if not isinstance(e, OSError):
+            print(f"對照表.txt を読めませんでした(無視して続けます):{e}", flush=True)
         return []
     return _terms["rows"]
 
@@ -1327,7 +1355,7 @@ def apply_glossary(text):
         mt = GLOSSARY_PATH.stat().st_mtime
         if mt != _glossary["mtime"]:
             pairs = []
-            for line in GLOSSARY_PATH.read_text(encoding="utf-8-sig").splitlines():
+            for line in read_text_any(GLOSSARY_PATH).splitlines():
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
                     a, b = line.split("=", 1)
@@ -1335,8 +1363,9 @@ def apply_glossary(text):
                         pairs.append((a.strip(), b.strip()))
             pairs.sort(key=lambda p: -len(p[0]))
             _glossary.update(mtime=mt, pairs=pairs)
-    except OSError:
-        pass
+    except Exception as e:  # 壊れたファイルでも字幕・翻訳は止めない
+        if not isinstance(e, OSError):
+            print(f"用語.txt を読めませんでした(無視して続けます):{e}", flush=True)
     for a, b in _glossary["pairs"]:
         text = text.replace(a, b)
     return text
@@ -1447,7 +1476,8 @@ class Pipeline:
             self.app.hub.publish({"type": "line", **r})
             print(f"[{r['time']}] {m.speaker_name(sid)} ({lang}) {text}")
         if self.app.translator and lang in NLLB_LANG:
-            if lang != "ja" or load_config().get("translate_ja"):
+            # 日本語→中国語は「おまけ」:翻訳が詰まっているときは飛ばして、中国語・英語→日本語を先に出す(2026-12-11)
+            if lang != "ja" or (load_config().get("translate_ja") and self.tr_q.qsize() < 3):
                 self.tr_q.put(r)
 
     def translate_worker(self):
@@ -1455,26 +1485,37 @@ class Pipeline:
             r = self.tr_q.get()
             if r is None:
                 return
-            # 翻譯跟不上時,把同一人連續的片段合成一句一起翻(較快,也較通順),翻譯放在最後一段下面
-            while self.live and len(r["text"]) < 120:
-                try:
-                    nxt = self.tr_q.get_nowait()
-                except queue.Empty:
-                    break
-                if nxt is None or nxt.get("sid") != r.get("sid") or nxt["lang"] != r["lang"]:
-                    self.tr_q.queue.appendleft(nxt)
-                    break
-                r = dict(nxt, text=r["text"] + nxt["text"])
             try:
-                zh = apply_glossary(self.app.translator(r["text"], r["lang"]))
-            except Exception as e:
-                zh = f"(翻譯失敗:{e})"
+                self.translate_one(r)
+            except Exception as e:  # 1 文の失敗で翻訳全体が止まらないようにする(2026-12-11 お客様報告「中国語が日本語にならない」)
+                print(f"翻訳でエラー(次の文から続けます):{e}", flush=True)
+
+    def translate_one(self, r):
+        if r.get("lang") == "ja" and self.tr_q.qsize() >= 3:
+            return  # 日本語→中国語は詰まっているときは飛ばす
+        # 翻譯跟不上時,把同一人連續的片段合成一句一起翻(較快,也較通順),翻譯放在最後一段下面
+        while self.live and len(r["text"]) < 120:
+            try:
+                nxt = self.tr_q.get_nowait()
+            except queue.Empty:
+                break
+            if nxt is None or nxt.get("sid") != r.get("sid") or nxt["lang"] != r["lang"]:
+                self.tr_q.queue.appendleft(nxt)
+                break
+            r = dict(nxt, text=r["text"] + nxt["text"])
+        try:
+            zh = apply_glossary(self.app.translator(r["text"], r["lang"]))
+        except Exception as e:
+            zh = f"(翻訳できませんでした:{e})"
+        try:
             hint = term_hints(r["text"], r["lang"])
-            zh = f"{zh} {hint}".strip() if hint else zh
-            if zh:
-                self.m.update_line({"id": r["id"], "zh": zh})
-                if self.live:
-                    self.app.hub.publish({"type": "line", "id": r["id"], "zh": zh})
+        except Exception:
+            hint = ""
+        zh = f"{zh} {hint}".strip() if hint else zh
+        if zh:
+            self.m.update_line({"id": r["id"], "zh": zh})
+            if self.live:
+                self.app.hub.publish({"type": "line", "id": r["id"], "zh": zh})
 
     def finish(self, wait_translation=False, progress_id=None):
         for t in self.tracks:
@@ -1637,11 +1678,21 @@ def style_lines(meta):
     return out
 
 
+def prompt_ja():
+    """議事録の指示文。お客様が画面で編集したものがあればそれを使う(区切り行がない・空のときは標準に戻す)"""
+    t = (load_config().get("prompt_ja") or "").strip()
+    return t + "\n" if prompt_ok(t) else PROMPT_JA
+
+
+def prompt_ok(t):
+    return bool(t) and SEP_SUMMARY in t and SEP_MINUTES in t
+
+
 def claude_prompt(m, lang="ja", audio=False):
     meta = m.meta
     ja = lang == "ja"
     out = [
-        PROMPT_JA if ja else PROMPT_ZH,
+        prompt_ja() if ja else PROMPT_ZH,
         *style_lines(meta),
         *(["", "■ 録音について", "会議の録音(音声)を添付している。下の文字起こしは自動認識で聞き間違いが多いので、内容・数字・固有名詞は音声を聞いて正しく直すこと。話者の区別も声で判断すること。"] if audio else []),
         "----",
@@ -2530,8 +2581,21 @@ def make_handler(app):
                     body = self.body()
                     if "translate_ja" in body:
                         cfg["translate_ja"] = bool(body["translate_ja"])
+                    if body.get("minutes_ai") in ("gemini", "chatgpt"):  # 議事録を作る AI の選択(2026-12-11)
+                        cfg["minutes_ai"] = body["minutes_ai"]
+                    if "prompt_ja" in body:  # 議事録の指示文(空 = 標準に戻す)
+                        t = str(body["prompt_ja"] or "").strip()
+                        if t and not prompt_ok(t):
+                            return self.send(400, {"error": f"「{SEP_SUMMARY}」と「{SEP_MINUTES}」の 2 行は消さないでください(AI の答えを分けるのに使います)。保存しませんでした"})
+                        if t == PROMPT_JA.strip():
+                            t = ""
+                        cfg["prompt_ja"] = t
+                    if body:
                         save_config(cfg)
-                    return self.send(200, {"ok": True, "translate_ja": bool(cfg.get("translate_ja"))})
+                    return self.send(200, {"ok": True, "translate_ja": bool(cfg.get("translate_ja")),
+                                           "minutes_ai": cfg.get("minutes_ai", "gemini"),
+                                           "prompt_ja": cfg.get("prompt_ja") or PROMPT_JA.strip(),
+                                           "prompt_custom": bool(cfg.get("prompt_ja")), "prompt_default": PROMPT_JA.strip()})
                 if path == "/api/stats/ev":  # 画面のボタン名(id)だけ。文字・内容は送らない
                     f = str(self.body().get("f", ""))
                     if re.fullmatch(r"[A-Za-z0-9_-]{1,30}", f):
@@ -2827,7 +2891,16 @@ button.copied{background:#1e8e3e!important;color:#fff!important;border-color:#1e
   <h2 style="display:flex;justify-content:space-between;align-items:baseline">過去の会議 </h2>
   <div class="card list" id="meetings"><div class="note">まだ記録がありません</div></div>
   <p class="note" style="margin-top:14px"><label><input type="checkbox" id="secOn" style="width:auto"> 🔒 機密モード:AI(要点・議事録)はこのパソコンの中だけで動かし、文字起こし・メモ・録音・利用統計を外部に一切送らない(Gemini・ChatGPT は使いません。議事録は遅く、精度も少し下がります)</label></p>
-  <p class="note" style="margin-top:14px"><label><input type="checkbox" id="trJa" style="width:auto"> 日本語も中国語に翻訳する</label></p>
+  <p class="note" style="margin-top:14px"><label><input type="checkbox" id="trJa" style="width:auto"> 日本語も中国語に翻訳する(翻訳が混んでいるときは中国語→日本語を優先します)</label></p>
+  <div class="card" id="aiPick" style="margin-top:14px">
+    <b>議事録を作る AI</b> <span class="note">(会議の字幕・翻訳はどちらを選んでもこのパソコンの中で動きます)</span>
+    <div style="margin-top:6px"><label style="margin-right:18px"><input type="radio" name="minAi" value="gemini" style="width:auto"> Gemini(自動でまとめる)</label>
+      <label><input type="radio" name="minAi" value="chatgpt" style="width:auto"> ChatGPT(コピー&貼り付け)</label></div>
+    <details id="promptBox" style="margin-top:10px"><summary>議事録の指示を編集する(上級者向け) <span id="promptTag" class="note"></span></summary>
+      <div class="note" style="margin:6px 0">ここを書き換えると、AI への「作り方の指示」が変わります(Gemini・ChatGPT 共通)。<b>「=====摘要=====」「=====議事録=====」の 2 行は消さないでください。</b>おかしくなったら「標準に戻す」を押してください。ちょっとした希望だけなら、会議終了後の画面の「議事録の書き方の希望」に書くほうが簡単です。</div>
+      <textarea id="promptJa" style="min-height:220px;font-size:13px"></textarea>
+      <div class="row2"><button id="promptSave" class="primary">保存</button><button id="promptReset">標準に戻す</button></div></details>
+  </div>
   <p class="note" style="margin-top:14px"><label><input type="checkbox" id="statsOn" checked style="width:auto"> 改善のため、使った機能の回数だけを開発者に送る(会議の内容・文字・音声は一切送りません)</label></p>
   <details class="card" id="gemBox" style="margin-top:18px">
     <summary style="cursor:pointer;font-weight:bold">☁ オプション:Gemini(Google の AI)で要点・議事録を自動作成 <span id="gemState" class="note" style="font-weight:normal"></span></summary>
@@ -3162,11 +3235,11 @@ async function openDone(id,justEnded){doneId=id;const m=await api('/api/meetings
   $('#lenSel').value=m.length||cfg.length||'short';$('#styleNote').value=m.style_note!=null?m.style_note:(cfg.style_note||'');
   $('#styleBox').open=!!$('#styleNote').value.trim();$('#spkN').value=m.people||'';
   $('#audWrap').classList.toggle('hidden',!gem.configured);$('#revBtn').classList.toggle('hidden',!gem.configured);$('#revNote').textContent='';
-  $('#gemOn').classList.toggle('hidden',!gem.configured);$('#gemOff').classList.toggle('hidden',gem.configured||gem.secret);$('#gptBox').open=!gem.configured&&!gem.secret;
+  $('#gemOn').classList.toggle('hidden',!gem.configured);$('#gemOff').classList.toggle('hidden',gem.configured||gem.secret);$('#gptBox').open=(minutesAi==='chatgpt'||!gem.configured)&&!gem.secret;
   $('#gptBox').classList.toggle('hidden',!!gem.secret);$('#revGpt').classList.toggle('hidden',!!gem.secret);$('#locOn').classList.toggle('hidden',!gem.secret);setLoc(locBusy===id?'running':null);
   setGem(gemBusy?'running':null);syncNeeds();renderPreview();$('#done').showModal();
   setTx(importing===id||busyId===id||!(m.lines&&m.lines.length));if(!importing&&busyId!==id&&!(m.lines&&m.lines.length))$('#txNote').textContent='⚠ 文字起こしがありません(音声を認識できませんでした)';
-  if(justEnded&&gem.configured&&!m.summary&&!m.imported)runGem('sum');
+  if(justEnded&&gem.configured&&minutesAi!=='chatgpt'&&!m.summary&&!m.imported)runGem('sum');
   if(justEnded&&gem.secret&&!m.summary&&!m.imported&&m.lines&&m.lines.length)runLocal()}
 // ---- 機密モード:このパソコンの AI だけで議事録を作る ----
 let locBusy=null;
@@ -3228,7 +3301,7 @@ function setGem(st,msg){$('#gemBtn').disabled=st==='running';
   if(st==='error'){$('#gptBox').open=true;setTimeout(()=>$('#gptBox').scrollIntoView({behavior:'smooth',block:'center'}),100)}$('#revBtn').disabled=st==='running';
   $('#revBox').classList.toggle('hidden',!$('#doneSummary').value.trim());
   $('#gemBtn').textContent=$('#doneSummary').value.trim()?'✨ もう一度まとめる(Gemini)':'✨ 自動でまとめる(Gemini)';
-  $('#gemNote').innerHTML=st==='running'?'<span class="spin"></span>Gemini がまとめています(1〜2分)…':st==='error'?'<span style="color:#991b1b"><b>Gemini でまとめられませんでした:</b>'+esc(msg||'')+'</span><br><b>↓ 下の「ChatGPT を使う」で作れます</b>(もう一度試すときは上のボタン)':'会議が終わると自動でまとめます。直したいときは下の欄を直接編集できます。'}
+  $('#gemNote').innerHTML=st==='running'?'<span class="spin"></span>Gemini がまとめています(1〜2分)…':st==='error'?'<span style="color:#991b1b"><b>Gemini でまとめられませんでした:</b>'+esc(msg||'')+'</span><br><b>↓ 下の「ChatGPT を使う」で作れます</b>(もう一度試すときは上のボタン)':minutesAi==='chatgpt'?'いまは「ChatGPT で作る」を選んでいます(スタート画面で変更できます)。Gemini で作るときは上のボタンを押してください。':'会議が終わると自動でまとめます。直したいときは下の欄を直接編集できます。'}
 $('#revBtn').onclick=async()=>{const t=$('#revText').value.trim();if(!t){toast('直してほしいことを書くか、上のボタンを押してください');return}
   runGem('rev',t)};
 document.querySelectorAll('#revChips button').forEach(b=>b.onclick=()=>{const v=$('#revText').value.trim();
@@ -3331,7 +3404,13 @@ $('#spkBtn').onclick=async()=>{if(!confirm('話者を分け直しますか?(字�
 // ---- 一鍵更新 ----
 const UPD={};
 api('/api/stats').then(g=>{$('#statsOn').checked=g.on}).catch(()=>{});
-api('/api/config',{}).then(g=>{$('#trJa').checked=!!g.translate_ja}).catch(()=>{});
+let minutesAi='gemini';
+function showCfg(g){$('#trJa').checked=!!g.translate_ja;minutesAi=g.minutes_ai||'gemini';document.querySelectorAll('input[name=minAi]').forEach(x=>x.checked=x.value===minutesAi);
+  $('#promptJa').value=g.prompt_ja||'';$('#promptTag').textContent=g.prompt_custom?'(編集済み)':''}
+api('/api/config',{}).then(showCfg).catch(()=>{});
+document.querySelectorAll('input[name=minAi]').forEach(x=>x.onchange=()=>api('/api/config',{minutes_ai:x.value}).then(g=>{showCfg(g);toast(x.value==='chatgpt'?'議事録は ChatGPT で作ります':'議事録は Gemini で自動で作ります')}).catch(e=>toast(e.message)));
+$('#promptSave').onclick=()=>api('/api/config',{prompt_ja:$('#promptJa').value}).then(g=>{showCfg(g);toast('✓ 指示を保存しました。次に作る議事録から使われます')}).catch(e=>toast(e.message));
+$('#promptReset').onclick=()=>{if(!confirm('指示を標準に戻しますか?'))return;api('/api/config',{prompt_ja:''}).then(g=>{showCfg(g);toast('標準の指示に戻しました')}).catch(e=>toast(e.message))};
 $('#trJa').onchange=e=>api('/api/config',{translate_ja:e.target.checked}).catch(()=>{});
 api('/api/gemini').then(g=>{$('#secOn').checked=!!g.secret;$('#statsOn').disabled=!!g.secret}).catch(()=>{});
 $('#secOn').onchange=async e=>{const on=e.target.checked;try{await api('/api/secret',{on});gem=await api('/api/gemini');$('#statsOn').disabled=on;if(on)$('#statsOn').checked=false;
@@ -3421,6 +3500,14 @@ def main():
     elif not args.no_browser:
         webbrowser.open(url)
     threading.Thread(target=app.load, daemon=True).start()
+    try:  # 正常に起動できた版を残す。meeting.py が壊れたら start.bat がこれで自動復旧する(2026-12-11)
+        me = Path(__file__).resolve()
+        good = BASE / "backup" / "meeting_good.py"
+        good.parent.mkdir(exist_ok=True)
+        if not good.exists() or good.read_bytes() != me.read_bytes():
+            shutil.copy2(me, good)
+    except Exception:
+        pass
     try:
         while True:
             time.sleep(0.5)
