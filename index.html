@@ -227,7 +227,7 @@ h2{font-size:16px;margin:0 0 8px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-17b</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-17c</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 
@@ -454,17 +454,12 @@ function startSR(){if(!SR||!cur)return;itStart=0;const r=new SR();rec=r;r.lang=l
     else if(e.error==='audio-capture')warn('字幕用にマイクが使えません。「字幕だけ」または「録音だけ」モードをお試しください')};
   r.onend=()=>{if(rec===r)rec=null;interimEl&&(interimEl.textContent='');if(cur&&cur.useCap&&document.visibilityState==='visible')setTimeout(()=>{if(cur&&!rec)startSR()},250)};
   try{r.start()}catch(e){rec=null}}
-let starting=false;
 async function startMeeting(site){site=site===true;if(site&&!gemKey&&!SR){toast('このブラウザでは翻訳できません。Android は Chrome、iPhone は Safari で開いてください');return}
   if(!(site&&LS2.get('siteOK',''))&&!confirm('相手の方に「録音・文字起こしをする」ことを伝えて、了承をもらいましたか?'))return;if(site)LS2.set('siteOK','1');
   let mode=site?(gemKey?'gem':'sitebasic'):$('#mode').value==='gem'&&!gemKey?'both':$('#mode').value;
   if(!navigator.onLine&&mode!=='rec'){mode='rec';toast('ネットに接続していないので「録音だけ」で始めます')}
-  if(starting)return;
-  let busyT=null;const bb=site?$('#siteBtn'):$('#startBtn'),bbTxt=bb.textContent;
-  if(mode==='gem'){starting=true;bb.disabled=true;bb.classList.add('busy');const t0=Date.now(),tick1=()=>{bb.textContent='⏳ Gemini に接続確認中… '+Math.floor((Date.now()-t0)/1000)+' 秒'};tick1();busyT=setInterval(tick1,500);
-    try{await Promise.race([gemCall([{text:'「OK」とだけ返してください。'}],false,5000),new Promise((_,j)=>setTimeout(()=>{const x=new Error('timeout');x.slow=1;j(x)},10000))])}
-    catch(e){if(e.slow||e.status===-1){toast('Gemini の応答が遅いですが、そのまま始めます(つながらなければ自動で簡易字幕に切り替わります)')}else if(site){mode=SR?'sitebasic':'rec';toast(SR?'Gemini に接続できないので簡易翻訳で始めます':'Gemini に接続できません')}else{mode=SR?'both':'rec';if(SR){tgt='auto';setTgtUI()}toast('Gemini に接続できないので、端末の字幕(簡易)で始めます')}}
-    clearInterval(busyT);starting=false;bb.disabled=false;bb.classList.remove('busy');bb.textContent=bbTxt}const isGem=mode==='gem';const useRec=mode!=='cap',useCap=!isGem&&mode!=='rec'&&!!SR;
+  // Gemini 接続確認は待たずにすぐ開始。つながらなければ自動で簡易字幕/簡易翻訳に切り替わる
+  const isGem=mode==='gem';const useRec=mode!=='cap',useCap=!isGem&&mode!=='rec'&&!!SR;
   if(!useRec&&!useCap){toast('このブラウザでは字幕が使えません。「録音」モードを選んでください');return}
   const now=Date.now();cur={id:now,start:now,site,name:site?`即時翻訳 ${new Date(now).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}`:($('#newName').value.trim()||`${new Date(now).toLocaleDateString('ja-JP')} 会議`),notes:'',summary:'',lines:[],langs:[{t:0,lang}],mode,gem:isGem,duration:0,status:'recording',audio:null,mime:'',useCap};
   if(useRec){try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}catch(e){toast('マイクを使えません:'+e.message);cur=null;return}
