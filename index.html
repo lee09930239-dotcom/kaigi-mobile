@@ -227,7 +227,7 @@ h2{font-size:16px;margin:0 0 8px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-17a</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-17b</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 
@@ -443,9 +443,12 @@ function addLine(text,o={}){const m=o.m||cur;if(!m)return;const t=o.t!=null?o.t:
 let itStart=0,srWatch=null;
 // 長く話し続けて区切りが来ないとき:途中までを確定して認識をやり直す
 function forceCommit(){const r=rec,t=interimEl&&interimEl.textContent.trim();if(!r||!t)return;r._skip=true;itStart=0;addLine(t);interimEl.textContent='';try{r.abort?r.abort():r.stop()}catch(e){}}
-function startSR(){if(!SR||!cur)return;itStart=0;const r=new SR();rec=r;r.lang=lang;r.continuous=true;r.interimResults=true;r.maxAlternatives=1;
-  r.onresult=e=>{if(r._skip)return;let it='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal)addLine(x[0].transcript);else it+=x[0].transcript}
-    if(it&&!itStart)itStart=Date.now();if(!it)itStart=0;interimEl.textContent=it};
+function sbListen(m){if(m&&m.site&&!m.gem){$('#sbTime').textContent='🎤 聞いています…('+({'ja-JP':'日本語','zh-TW':'中文','en-US':'English'}[lang]||'')+')'}}
+function startSR(){if(!SR||!cur)return;itStart=0;const r=new SR();rec=r;r.lang=lang;r.continuous=true;r.interimResults=true;r.maxAlternatives=1;let heard=false;
+  r.onstart=()=>sbListen(cur);
+  setTimeout(()=>{if(!heard&&rec===r&&cur&&cur.useCap&&!(interimEl&&interimEl.textContent))warn('音声が認識されません。①マイクと音声認識を許可 ②アプリ内ブラウザではなく Safari/Chrome で開く ③話す言語のボタンを確認してください')},8000);
+  r.onresult=e=>{if(r._skip)return;heard=true;$('#liveWarn').classList.add('hidden');let it='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal)addLine(x[0].transcript);else it+=x[0].transcript}
+    if(it&&!itStart)itStart=Date.now();if(!it)itStart=0;interimEl.textContent=it;if(it&&cur&&cur.site&&!cur.gem){$('#sbSrc').textContent='… '+it;$('#sbTime').textContent='✍ 認識中…'}};
   r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){warn('字幕の許可がありません。ブラウザの設定でマイクと音声認識を許可してください');cur&&(cur.useCap=false)}
     else if(e.error==='network')warn('インターネットに接続できないため字幕が止まっています。録音は続いています')
     else if(e.error==='audio-capture')warn('字幕用にマイクが使えません。「字幕だけ」または「録音だけ」モードをお試しください')};
