@@ -227,7 +227,7 @@ h2{font-size:16px;margin:0 0 8px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-17d</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-17e</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 
@@ -403,9 +403,9 @@ function siteEng(){const m=cur;if(!m||!m.site)return;const g=!!m.gem,e=$('#sbEng
 function siteFallback(m){if(!m||!m.site||!m.gem||cur!==m)return;stopPCM(m);m.gem=false;m.mode='sitebasic';$('#fallBox').classList.add('hidden');$('#liveWarn').classList.add('hidden');
   if(SR){m.useCap=true;interimEl.textContent='';startSR()}else warn('Gemini に接続できません。このブラウザは簡易翻訳に対応していません');
   siteEng();toast('Gemini に接続できないため簡易翻訳に切り替えました'+(lastErr?'('+String(lastErr).slice(0,60)+')':''));siteRetryStart(m)}
-function siteRetryStart(m){clearInterval(siteRetry);if(!gemKey)return;siteRetry=setInterval(async()=>{if(cur!==m){clearInterval(siteRetry);return}if(m.gem)return;
-  try{await gemCall([{text:'「OK」とだけ返してください。'}],false,8000)}catch(e){return}if(cur!==m||m.gem)return;
-  m.useCap=false;if(rec){const r=rec;rec=null;try{r.abort?r.abort():r.stop()}catch(e){}}m.gem=true;m.mode='gem';gemFail=0;lastErr='';gemOkAt=0;gemSentAt=0;startPCM(m);if(m.site)siteEng();else{$('#langSeg2').classList.add('hidden');$('#tgtSeg2').classList.add('hidden');$('#liveMode').textContent='録音中・自動判定(Gemini)';interimEl.textContent=''}toast('Gemini に戻りました')},120000)}
+function siteRetryStart(m,first){clearInterval(siteRetry);if(!gemKey)return;let busy=false;const go=async()=>{if(cur!==m){clearInterval(siteRetry);return}if(m.gem||busy)return;busy=true;
+  try{await gemCall([{text:'「OK」とだけ返してください。'}],false,8000)}catch(e){busy=false;return}busy=false;if(cur!==m||m.gem)return;
+  m.useCap=false;if(rec){const r=rec;rec=null;try{r.abort?r.abort():r.stop()}catch(e){}}m.gem=true;m.mode='gem';gemFail=0;lastErr='';gemOkAt=0;gemSentAt=0;startPCM(m);if(m.site)siteEng();else{$('#langSeg2').classList.add('hidden');$('#tgtSeg2').classList.add('hidden');$('#liveMode').textContent='録音中・自動判定(Gemini)';interimEl.textContent=''}toast('Gemini に戻りました')};siteRetry=setInterval(go,first?20000:120000);if(first)setTimeout(go,300)}
 document.querySelectorAll('#siteSpk button').forEach(b=>b.onclick=()=>{lang=b.dataset.sl;LS2.set('siteSpk',lang);siteEng();if(rec){try{rec.stop()}catch(e){}}});
 function siteShow(it){sbLast=it;$('#sbTr').textContent=String(it.tr||it.text);$('#sbSrc').textContent=(it.lang==='zh'?'🇹🇼 ':it.lang==='en'?'🇬🇧 ':'🇯🇵 ')+String(it.text);
   $('#sbTime').textContent=hm5(new Date())+(it.lang==='zh'?' 中 → 日':it.lang==='en'?' 英 → 日':' 日 → 中');$('#sbSpeak').disabled=!it.tr||!window.speechSynthesis}
@@ -459,7 +459,7 @@ function startSR(){if(!SR||!cur)return;itStart=0;const r=new SR();rec=r;r.lang=l
   try{r.start()}catch(e){rec=null}}
 async function startMeeting(site){site=site===true;if(site&&!gemKey&&!SR){toast('このブラウザでは翻訳できません。Android は Chrome、iPhone は Safari で開いてください');return}
   if(!(site&&LS2.get('siteOK',''))&&!confirm('相手の方に「録音・文字起こしをする」ことを伝えて、了承をもらいましたか?'))return;if(site)LS2.set('siteOK','1');
-  let mode=site?(gemKey?'gem':'sitebasic'):$('#mode').value==='gem'&&!gemKey?'both':$('#mode').value;
+  let mode=site?((gemKey&&!SR)?'gem':'sitebasic'):$('#mode').value==='gem'&&!gemKey?'both':$('#mode').value;
   if(!navigator.onLine&&mode!=='rec'){mode='rec';toast('ネットに接続していないので「録音だけ」で始めます')}
   // Gemini 接続確認は待たずにすぐ開始。つながらなければ自動で簡易字幕/簡易翻訳に切り替わる
   const isGem=mode==='gem';const useRec=mode!=='cap',useCap=!isGem&&mode!=='rec'&&!!SR;
@@ -478,7 +478,7 @@ async function startMeeting(site){site=site===true;if(site&&!gemKey&&!SR){toast(
   if(isGem)interimEl.textContent=site?'(話し終わると 2〜4 秒で訳が出ます)':'(言語は自動判定。約 6 秒ごとに字幕が出ます)';
   if(site){tgt='auto';lang=LS2.get('siteSpk','ja-JP')}$('#siteBig').classList.toggle('hidden',!site);$('#liveNotesL').classList.toggle('hidden',site);$('#liveNotes').classList.toggle('hidden',site);if(site){sbLast=null;$('#sbTr').textContent='';$('#sbSrc').textContent='';$('#sbTime').textContent='話すと、ここに訳が大きく出ます';$('#sbSpeak').disabled=true;$('#liveMode').textContent='🗣 即時翻訳';siteEng()}dgLang=site?LS2.get('siteLang','zh'):LS2.get('dgLang','ja');
   if(!useCap&&!isGem)interimEl.textContent='(字幕なしモード。録音は続いています)';
-  setLangUI();show('live');keepAwake();if(useCap)startSR();dgStart();
+  setLangUI();show('live');keepAwake();if(useCap)startSR();dgStart();if(site&&mode==='sitebasic'&&gemKey)siteRetryStart(cur,true);
   clearInterval(srWatch);if(useCap)srWatch=setInterval(()=>{if(!cur||!rec)return;const t=interimEl.textContent;if(itStart&&(Date.now()-itStart>10000||t.length>90||(cur.site&&t&&Date.now()-itChg>1800)))forceCommit()},1000);
   tick=setInterval(()=>{const s=Math.floor(elapsed());$('#timer').textContent=(s>=3600?pad(Math.floor(s/3600))+':':'')+pad(Math.floor(s%3600/60))+':'+pad(s%60)},500)}
 $('#toManual').onclick=()=>meetFallback(cur,false);
