@@ -227,7 +227,7 @@ h2{font-size:16px;margin:0 0 8px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-17c</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-17d</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 
@@ -402,7 +402,7 @@ function siteEng(){const m=cur;if(!m||!m.site)return;const g=!!m.gem,e=$('#sbEng
   document.querySelectorAll('#siteSpk button').forEach(b=>b.classList.toggle('on',b.dataset.sl===lang))}
 function siteFallback(m){if(!m||!m.site||!m.gem||cur!==m)return;stopPCM(m);m.gem=false;m.mode='sitebasic';$('#fallBox').classList.add('hidden');$('#liveWarn').classList.add('hidden');
   if(SR){m.useCap=true;interimEl.textContent='';startSR()}else warn('Gemini に接続できません。このブラウザは簡易翻訳に対応していません');
-  siteEng();toast('Gemini に接続できないため簡易翻訳に切り替えました');siteRetryStart(m)}
+  siteEng();toast('Gemini に接続できないため簡易翻訳に切り替えました'+(lastErr?'('+String(lastErr).slice(0,60)+')':''));siteRetryStart(m)}
 function siteRetryStart(m){clearInterval(siteRetry);if(!gemKey)return;siteRetry=setInterval(async()=>{if(cur!==m){clearInterval(siteRetry);return}if(m.gem)return;
   try{await gemCall([{text:'「OK」とだけ返してください。'}],false,8000)}catch(e){return}if(cur!==m||m.gem)return;
   m.useCap=false;if(rec){const r=rec;rec=null;try{r.abort?r.abort():r.stop()}catch(e){}}m.gem=true;m.mode='gem';gemFail=0;lastErr='';gemOkAt=0;gemSentAt=0;startPCM(m);if(m.site)siteEng();else{$('#langSeg2').classList.add('hidden');$('#tgtSeg2').classList.add('hidden');$('#liveMode').textContent='録音中・自動判定(Gemini)';interimEl.textContent=''}toast('Gemini に戻りました')},120000)}
@@ -440,15 +440,18 @@ function addLine(text,o={}){const m=o.m||cur;if(!m)return;const t=o.t!=null?o.t:
   if(m!==cur){put(m);return}
   lastLineAt=Date.now();
   const d=document.createElement('div');d.className='ln';d.innerHTML=`<small>${r.time}</small>${esc(r.text)}<div class="trl"></div>`;$('#caps').insertBefore(d,interimEl);saveSoon();if(o.gem){if(r.tr)d.querySelector('.trl').textContent='→ '+r.tr}else{if(m.site)siteShow({lang:r.lang.slice(0,2),text:r.text,tr:''});translate(r,d.querySelector('.trl'))}}
-let itStart=0,srWatch=null;
+let itStart=0,srWatch=null,srHeardAt=0,itChg=0,itLast='',slT=null,slSeq=0;
+// 即時翻訳(簡易):認識途中の文もすぐ訳して大きく表示する(確定を待たない)
+function siteLiveTr(t){clearTimeout(slT);const m=cur;if(!m||!m.site||m.gem||!t)return;const r={lang,text:t};if(!needTr(r))return;const my=++slSeq;
+  slT=setTimeout(async()=>{try{const pair=(SRC[lang]||'ja')+'|'+tgtFor(lang);const j=await (await fetch('https://api.mymemory.translated.net/get?q='+encodeURIComponent(t.slice(0,450))+'&langpair='+encodeURIComponent(pair))).json();const x=(j.responseData&&j.responseData.translatedText)||'';if(my!==slSeq||cur!==m||!x||+j.responseStatus!==200||/MYMEMORY WARNING/i.test(x))return;siteShow({lang:lang.slice(0,2),text:t,tr:x})}catch(e){}},500)}
 // 長く話し続けて区切りが来ないとき:途中までを確定して認識をやり直す
 function forceCommit(){const r=rec,t=interimEl&&interimEl.textContent.trim();if(!r||!t)return;r._skip=true;itStart=0;addLine(t);interimEl.textContent='';try{r.abort?r.abort():r.stop()}catch(e){}}
 function sbListen(m){if(m&&m.site&&!m.gem){$('#sbTime').textContent='🎤 聞いています…('+({'ja-JP':'日本語','zh-TW':'中文','en-US':'English'}[lang]||'')+')'}}
-function startSR(){if(!SR||!cur)return;itStart=0;const r=new SR();rec=r;r.lang=lang;r.continuous=true;r.interimResults=true;r.maxAlternatives=1;let heard=false;
+function startSR(){if(!SR||!cur)return;itStart=0;const r=new SR();rec=r;r.lang=lang;r.continuous=true;r.interimResults=true;r.maxAlternatives=1;const st0=Date.now();
   r.onstart=()=>sbListen(cur);
-  setTimeout(()=>{if(!heard&&rec===r&&cur&&cur.useCap&&!(interimEl&&interimEl.textContent))warn('音声が認識されません。①マイクと音声認識を許可 ②アプリ内ブラウザではなく Safari/Chrome で開く ③話す言語のボタンを確認してください')},8000);
-  r.onresult=e=>{if(r._skip)return;heard=true;$('#liveWarn').classList.add('hidden');let it='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal)addLine(x[0].transcript);else it+=x[0].transcript}
-    if(it&&!itStart)itStart=Date.now();if(!it)itStart=0;interimEl.textContent=it;if(it&&cur&&cur.site&&!cur.gem){$('#sbSrc').textContent='… '+it;$('#sbTime').textContent='✍ 認識中…'}};
+  setTimeout(()=>{if(srHeardAt<st0&&rec===r&&cur&&cur.useCap&&!(interimEl&&interimEl.textContent))warn('音声が認識されません。①マイクと音声認識を許可 ②アプリ内ブラウザではなく Safari/Chrome で開く ③話す言語のボタンを確認してください')},8000);
+  r.onresult=e=>{if(r._skip)return;srHeardAt=Date.now();$('#liveWarn').classList.add('hidden');let it='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal)addLine(x[0].transcript);else it+=x[0].transcript}
+    if(it&&!itStart)itStart=Date.now();if(!it)itStart=0;interimEl.textContent=it;if(it&&cur&&cur.site&&!cur.gem){$('#sbSrc').textContent='… '+it;$('#sbTime').textContent='✍ 認識中…';siteLiveTr(it)}if(it!==itLast){itLast=it;itChg=Date.now()}};
   r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){warn('字幕の許可がありません。ブラウザの設定でマイクと音声認識を許可してください');cur&&(cur.useCap=false)}
     else if(e.error==='network')warn('インターネットに接続できないため字幕が止まっています。録音は続いています')
     else if(e.error==='audio-capture')warn('字幕用にマイクが使えません。「字幕だけ」または「録音だけ」モードをお試しください')};
@@ -476,7 +479,7 @@ async function startMeeting(site){site=site===true;if(site&&!gemKey&&!SR){toast(
   if(site){tgt='auto';lang=LS2.get('siteSpk','ja-JP')}$('#siteBig').classList.toggle('hidden',!site);$('#liveNotesL').classList.toggle('hidden',site);$('#liveNotes').classList.toggle('hidden',site);if(site){sbLast=null;$('#sbTr').textContent='';$('#sbSrc').textContent='';$('#sbTime').textContent='話すと、ここに訳が大きく出ます';$('#sbSpeak').disabled=true;$('#liveMode').textContent='🗣 即時翻訳';siteEng()}dgLang=site?LS2.get('siteLang','zh'):LS2.get('dgLang','ja');
   if(!useCap&&!isGem)interimEl.textContent='(字幕なしモード。録音は続いています)';
   setLangUI();show('live');keepAwake();if(useCap)startSR();dgStart();
-  clearInterval(srWatch);if(useCap)srWatch=setInterval(()=>{if(!cur||!rec)return;const t=interimEl.textContent;if(itStart&&(Date.now()-itStart>10000||t.length>90))forceCommit()},1000);
+  clearInterval(srWatch);if(useCap)srWatch=setInterval(()=>{if(!cur||!rec)return;const t=interimEl.textContent;if(itStart&&(Date.now()-itStart>10000||t.length>90||(cur.site&&t&&Date.now()-itChg>1800)))forceCommit()},1000);
   tick=setInterval(()=>{const s=Math.floor(elapsed());$('#timer').textContent=(s>=3600?pad(Math.floor(s/3600))+':':'')+pad(Math.floor(s%3600/60))+':'+pad(s%60)},500)}
 $('#toManual').onclick=()=>meetFallback(cur,false);
 function meetFallback(m,auto){if(!m||!m.gem||cur!==m)return;stopPCM(m);m.gem=false;m.mode='both';if(auto){if(tgt==='off'){tgt='auto';setTgtUI()}siteRetryStart(m)}$('#fallBox').classList.add('hidden');$('#liveWarn').classList.add('hidden');
