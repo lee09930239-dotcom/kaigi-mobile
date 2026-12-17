@@ -25,6 +25,7 @@ button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);col
 button.primary{background:var(--pri);border-color:var(--pri);color:#fff;font-weight:600}
 button.danger{color:var(--ng)}
 button:disabled{opacity:.4;cursor:not-allowed;filter:grayscale(1)}
+button.busy:disabled{opacity:.85;filter:none;cursor:progress;animation:busyP 1.2s ease-in-out infinite}@keyframes busyP{50%{opacity:.55}}
 button.copied{background:var(--ok)!important;border-color:var(--ok)!important;color:#fff!important}
 .row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 auto}
 .seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
@@ -226,7 +227,7 @@ h2{font-size:16px;margin:0 0 8px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-09a</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-17a</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 
@@ -314,7 +315,7 @@ async function gp(op,model,body,signal){const r=await fetch(GEM_PROXY,{method:'P
 // 字幕は速さ優先:軽量(lite)モデルを先に。404(提供終了)のモデルは次回から飛ばす
 let GEM_MODELS=['gemini-3.8-flash','gemini-flash-latest','gemini-3.8-flash-lite','gemini-flash-lite-latest'];let gemThink=true;const gemDead=new Set();let gemListed=false;
 // Google はモデルをよく入れ替えるので、このキーで今使えるモデルを Google に問い合わせて並べ直す(精度の高い flash → 軽い flash-lite の順)
-async function gemDiscover(){if(gemListed)return;gemListed=true;try{const r=await gp('models');if(!r.ok)return;const j=await r.json();
+async function gemDiscover(){if(gemListed)return;gemListed=true;try{const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),5000);const r=await gp('models',undefined,undefined,ac.signal).finally(()=>clearTimeout(tm));if(!r.ok)return;const j=await r.json();
   const ok=(j.models||[]).filter(x=>(x.supportedGenerationMethods||[]).includes('generateContent')).map(x=>String(x.name).replace(/^models\//,'')).filter(n=>/^gemini-[\d.]+-flash(-lite)?$/.test(n));
   const v=n=>parseFloat(n.split('-')[1])||0;ok.sort((a,b)=>(/lite/.test(a)-/lite/.test(b))||(v(b)-v(a)));
   if(ok.length)GEM_MODELS=[...new Set([...ok.slice(0,4),...GEM_MODELS])]}catch(e){}}
@@ -450,14 +451,17 @@ function startSR(){if(!SR||!cur)return;itStart=0;const r=new SR();rec=r;r.lang=l
     else if(e.error==='audio-capture')warn('字幕用にマイクが使えません。「字幕だけ」または「録音だけ」モードをお試しください')};
   r.onend=()=>{if(rec===r)rec=null;interimEl&&(interimEl.textContent='');if(cur&&cur.useCap&&document.visibilityState==='visible')setTimeout(()=>{if(cur&&!rec)startSR()},250)};
   try{r.start()}catch(e){rec=null}}
+let starting=false;
 async function startMeeting(site){site=site===true;if(site&&!gemKey&&!SR){toast('このブラウザでは翻訳できません。Android は Chrome、iPhone は Safari で開いてください');return}
   if(!(site&&LS2.get('siteOK',''))&&!confirm('相手の方に「録音・文字起こしをする」ことを伝えて、了承をもらいましたか?'))return;if(site)LS2.set('siteOK','1');
   let mode=site?(gemKey?'gem':'sitebasic'):$('#mode').value==='gem'&&!gemKey?'both':$('#mode').value;
   if(!navigator.onLine&&mode!=='rec'){mode='rec';toast('ネットに接続していないので「録音だけ」で始めます')}
-  if(mode==='gem'){$('#startBtn').disabled=true;$('#startBtn').textContent='Gemini に接続確認中…';
-    try{await gemCall([{text:'「OK」とだけ返してください。'}],false,8000)}
+  if(starting)return;
+  let busyT=null;const bb=site?$('#siteBtn'):$('#startBtn'),bbTxt=bb.textContent;
+  if(mode==='gem'){starting=true;bb.disabled=true;bb.classList.add('busy');const t0=Date.now(),tick1=()=>{bb.textContent='⏳ Gemini に接続確認中… '+Math.floor((Date.now()-t0)/1000)+' 秒'};tick1();busyT=setInterval(tick1,500);
+    try{await Promise.race([gemCall([{text:'「OK」とだけ返してください。'}],false,6000),new Promise((_,j)=>setTimeout(()=>j(new Error('接続確認がタイムアウトしました')),12000))])}
     catch(e){if(site){mode=SR?'sitebasic':'rec';toast(SR?'Gemini に接続できないので簡易翻訳で始めます':'Gemini に接続できません')}else{mode=SR?'both':'rec';if(SR){tgt='auto';setTgtUI()}toast('Gemini に接続できないので、端末の字幕(簡易)で始めます')}}
-    $('#startBtn').disabled=false;$('#startBtn').textContent='● 会議を始める'}const isGem=mode==='gem';const useRec=mode!=='cap',useCap=!isGem&&mode!=='rec'&&!!SR;
+    clearInterval(busyT);starting=false;bb.disabled=false;bb.classList.remove('busy');bb.textContent=bbTxt}const isGem=mode==='gem';const useRec=mode!=='cap',useCap=!isGem&&mode!=='rec'&&!!SR;
   if(!useRec&&!useCap){toast('このブラウザでは字幕が使えません。「録音」モードを選んでください');return}
   const now=Date.now();cur={id:now,start:now,site,name:site?`即時翻訳 ${new Date(now).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}`:($('#newName').value.trim()||`${new Date(now).toLocaleDateString('ja-JP')} 会議`),notes:'',summary:'',lines:[],langs:[{t:0,lang}],mode,gem:isGem,duration:0,status:'recording',audio:null,mime:'',useCap};
   if(useRec){try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}catch(e){toast('マイクを使えません:'+e.message);cur=null;return}
