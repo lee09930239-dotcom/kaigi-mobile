@@ -35,6 +35,10 @@ label{display:block;font-size:14px;color:var(--sub);margin:10px 0 4px}
 input,textarea,select{width:100%;font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
 textarea{min-height:90px;resize:vertical}
 .big{font-size:20px;min-height:58px;width:100%}
+#quick .big{margin-top:8px}#quick .big:first-child{margin-top:0}
+#capState{margin-left:auto;font-size:15px;font-weight:700;padding:4px 10px;border-radius:14px}
+#capState.g{background:rgba(46,160,67,.2);color:#3fb950}#capState.y{background:rgba(210,153,34,.2);color:#e3b341}
+#takeVideoBtn:not(.danger){color:#ff6b6b}
 #caps{height:30vh;overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;font-size:18px}
 #caps .ln{font-size:15px}
 .ln{padding:4px 0;border-bottom:1px dashed var(--line)}
@@ -200,7 +204,7 @@ h2{font-size:17px;margin:0 0 10px}
 
 <!-- 会議中 -->
 <section id="live" class="hidden">
-  <div class="recbar"><span class="dot"></span><span class="tm" id="timer">00:00</span><span id="liveMode" class="note"></span></div>
+  <div class="recbar"><span class="dot"></span><span class="tm" id="timer">00:00</span><span id="liveMode" class="note"></span><span id="capState" class="hidden"></span></div>
   <div id="camBox" class="hidden">
     <video id="camVideo" autoplay playsinline muted></video>
     <div id="camRecDot" class="hidden"><span class="dot"></span><span id="camRecTime">00:00</span></div>
@@ -211,7 +215,7 @@ h2{font-size:17px;margin:0 0 10px}
   </div>
   <div class="row" id="camBtns" style="margin:8px 0">
     <button id="takePhotoBtn" style="font-size:17px;min-height:48px">📷 写真</button>
-    <button id="takeVideoBtn" style="font-size:17px;min-height:48px">🎥 動画</button>
+    <button id="takeVideoBtn" style="font-size:17px;min-height:48px">● 録画</button>
   </div>
   <div class="seg" id="langSeg2">
     <button data-l="ja-JP">日本語</button><button data-l="zh-TW">中文</button><button data-l="en-US">English</button>
@@ -240,9 +244,15 @@ h2{font-size:17px;margin:0 0 10px}
     <p class="note" id="dInfo"></p>
     <label for="dNotes">メモ(AI はメモの内容を優先します)</label><textarea id="dNotes"></textarea>
   </div>
+  <div class="card" id="quick">
+    <button id="qaFill" class="big hidden" style="background:var(--warn);color:#000;border-color:var(--warn)">🔁 字幕を補う(録音から作る)</button>
+    <p class="note hidden" id="fillMsg" style="font-size:15px"></p>
+    <button id="qaSum" class="primary big">✨ 議事録を作る</button>
+    <button id="qaZip" class="big">📦 パソコンへ送る(ZIP)</button>
+  </div>
   <div class="card hidden" id="mediaCard">
     <div style="display:flex;align-items:center;gap:8px"><h2 style="flex:1;margin:0">📷 写真・動画 <span id="mediaCountBadge" class="note"></span></h2><button id="shareAllMedia" style="min-height:36px;padding:4px 10px;font-size:13px">全部共有</button></div>
-    <div class="media-grid" id="mediaList"></div>
+    <button id="mediaTog" style="width:100%;margin-top:8px;min-height:40px">▼ 写真・動画を表示</button><div class="media-grid hidden" id="mediaList"></div>
   </div>
   <div class="card hidden" id="siteMemo">
     <h2>🗣 即時翻訳メモ(要点・注意事項)</h2>
@@ -255,9 +265,8 @@ h2{font-size:17px;margin:0 0 10px}
     <div id="gemSumBox"><button id="gemSum" class="primary" style="width:100%">✨ Gemini で議事録を作る</button>
       <p class="note" id="gemSumNote">結果は下の ② に入ります(30 秒〜1 分)。</p></div>
     <p class="note hidden" id="gemSumOff">ホームの「⚙ 詳細設定」で Gemini のアクセスコードを設定すると、ボタン 1 つで議事録を作れます。</p>
-    <p class="note hidden" id="fillMsg"></p>
-    <div class="row hidden" id="fillRow" style="margin-bottom:8px"><button id="fillBtn">🔁 字幕のない部分を録音から作る</button></div>
-    <p class="warn hidden" id="noTx">⚠ 文字起こしがありません。録音ファイルをパソコン版に取り込んでください。</p>
+        <div class="row hidden" id="fillRow" style="margin-bottom:8px"><button id="fillBtn">🔁 字幕のない部分を録音から作る</button></div>
+    <p class="warn hidden" id="noTx">⚠ 字幕がまだありません。上の「🔁 字幕を補う」を押すと録音から作ります。</p>
     <details id="copyBox" style="margin-top:8px"><summary class="note">ChatGPT・Claude などを使う(コピー&貼り付け)</summary>
     <div class="row" style="margin-top:8px"><button id="copyBtn">📋 AI 用にコピー</button></div>
     <div class="row" style="margin-top:8px"><a class="btn" href="https://chatgpt.com/" target="_blank" rel="noopener">ChatGPT を開く</a><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">Claude を開く</a></div>
@@ -298,7 +307,7 @@ h2{font-size:17px;margin:0 0 10px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18m</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18n</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 <div id="mediaModal" class="hidden">
@@ -684,9 +693,9 @@ async function backfill(m){if(backfill.busy)return;const gaps=(m.gaps||[]).filte
     const sa=await srcAudio(m);if(!sa)throw new Error('録音が読めません');const off=sa.off;if(sa.vid)say('録音が読めないので動画 '+sa.vid+' の音声から字幕を作成中…');
     const buf=await ac.decodeAudioData(sa.ab);const R=buf.sampleRate,data=buf.getChannelData(0);try{ac.close()}catch(e){}
     const pieces=[];for(const g of gaps){const gs=g.s-off,ge=g.e-off;for(let t=Math.max(0,gs-1);t<Math.min(buf.duration,ge+1);t+=10)pieces.push([t,Math.min(t+10,ge+1,buf.duration)])}
-    let done=0,added=0,errs=0,lastE=null;gemCtx=[];
-    for(const [a,b] of pieces){const {blob,rms}=toWav([data.subarray(Math.floor(a*R),Math.floor(b*R))],R);done++;say(`字幕を作成中… ${done}/${pieces.length}`);if(rms<0.004)continue;
-      const res=await gemFetch(blob);if(res.err){lastE=res.err;errs++;if([400,401,403].includes(res.err.status))throw new Error('Gemini の API キーが使えません。⚙ で「保存してテスト」を押してください ('+(res.err.status)+')');continue}
+    let done=0,added=0,errs=0,lastE=null;gemCtx=[];const t0=Date.now();
+    for(const [a,b] of pieces){const {blob,rms}=toWav([data.subarray(Math.floor(a*R),Math.floor(b*R))],R);done++;{const per=done>1?(Date.now()-t0)/(done-1):8000,left=Math.max(1,Math.round(per*(pieces.length-done+1)/1000));say(`字幕を作成中… ${done}/${pieces.length}(あと約 ${left>=60?Math.round(left/60)+' 分':left+' 秒'})`)}if(rms<0.004)continue;
+      const res=await Promise.race([gemFetch(blob),new Promise(ok=>setTimeout(()=>ok({err:new Error('応答なし')}),60000))]);if(res.err){lastE=res.err;errs++;if([400,401,403].includes(res.err.status))throw new Error('Gemini に断られました。少し待ってもう一度押してください ('+(res.err.status)+')');continue}
       for(const it of res.arr)if(it&&it.text&&String(it.text).trim()){addLine(String(it.text),{m,t:a+off,lang:GL[it.lang]||'ja-JP',tr:String(it.tr||'').trim(),gem:true});added++;gemCtx.push({lang:it.lang})}}
     m.lines.sort((x,y)=>x.t-y.t);if(added)m.gaps=(m.gaps||[]).map(g=>Object.assign(g,{filled:true}));await put(m);if(doc&&doc.id===m.id){doc=m;openDetail(m.id)}
     say(added?`✓ 字幕が抜けていた部分を ${added} 行追加しました`:errs?'Gemini に接続できず字幕を作れませんでした:'+String((lastE&&(lastE.message||lastE))||'').slice(0,80)+'(少し待ってもう一度押してください)':'追加できる字幕はありませんでした(無音だった可能性)');if(!added&&doc&&doc.id===m.id)$('#fillRow').classList.remove('hidden')}
@@ -764,6 +773,17 @@ async function smSet(l){smLang=l;const r=smData();if(!r)return;smRender();if(r.d
 $('#smZh').onclick=()=>smSet('zh');$('#smJa').onclick=()=>smSet('ja');
 $('#smCopy').onclick=async()=>{const r=smData();if(!r||!r.data)return;const ok=await copyText(`${doc.name}\n\n`+smText(r.data,DG[smLang]));flash($('#smCopy'),ok?'✓ コピーしました':'コピーできません')};
 $('#fillBtn').onclick=()=>{if(doc){$('#fillRow').classList.add('hidden');backfill(doc)}};
+$('#qaFill').onclick=()=>$('#fillBtn').click();
+$('#qaZip').onclick=()=>$('#zipAll').click();
+$('#qaSum').onclick=()=>{$('#gemSum').click();setTimeout(()=>$('#dSummary').scrollIntoView({behavior:'smooth',block:'center'}),300)};
+{const syncQa=()=>{$('#qaFill').classList.toggle('hidden',$('#fillRow').classList.contains('hidden'));const g=$('#gemSum');$('#qaSum').disabled=g.disabled;$('#qaSum').classList.toggle('hidden',$('#gemSumBox').classList.contains('hidden'))};
+  for(const id of ['#fillRow','#gemSum','#gemSumBox'])new MutationObserver(syncQa).observe($(id),{attributes:true});}
+$('#mediaTog').onclick=()=>{const h=$('#mediaList').classList.toggle('hidden');$('#mediaTog').textContent=h?'▼ 写真・動画を表示':'▲ 写真・動画を閉じる'};
+setInterval(()=>{const el=$('#capState'),m=cur;if(!m||m.site){el.className='hidden';return}const now=Date.now();let c='g',t;
+  if(m.mode==='rec')t='⏺ 録音中';
+  else if(m.gem){if(gemFail>0||(gemSentAt&&gemOkAt<gemSentAt&&now-gemSentAt>20000)){c='y';t='🟡 字幕待ち(録音は OK・あとで自動で補います)'}else t='🟢 字幕 OK'}
+  else t=srHeardAt&&now-srHeardAt>60000?(c='y','🟡 字幕が止まっています(録音は OK)'):'🟢 字幕 OK(簡易)';
+  el.className=c;el.textContent=t;$('#liveMode').classList.add('hidden');if(m.gem&&!m.site)$('#liveWarn').classList.add('hidden')},2000);
 function renderLines(){const m=doc,el=$('#dLines');el.classList.toggle('editing',editing);$('#editNote').classList.toggle('hidden',!editing);
   if(!editing){const medMap={};if(m.media&&m.media.length&&m.lines.length){m.media.forEach(md=>{let closest=0,minDiff=1e9;m.lines.forEach((l,idx)=>{const diff=Math.abs(l.t-(md.sec||0));if(diff<minDiff){minDiff=diff;closest=idx}});medMap[closest]=(medMap[closest]||'')+(md.type==='video'?' 🎥':' 📷')})}
   el.innerHTML=m.lines.length?m.lines.map((r,idx)=>`<div class="ln"><small>${r.time}</small>${esc(r.text)}${medMap[idx]?`<span style="margin-left:4px">${medMap[idx]}</span>`:''}${r.tr?`<div class="trl">→ ${esc(r.tr)}</div>`:''}</div>`).join(''):'<p class="note">なし</p>';return}
@@ -949,7 +969,7 @@ async function stopCamRecording(){
       clearInterval(vidTimer);
       $('#camRecDot').classList.add('hidden');
       $('#camBox').classList.remove('rec');
-      $('#takeVideoBtn').textContent='🎥 動画';
+      $('#takeVideoBtn').textContent='● 録画';
       $('#takeVideoBtn').classList.remove('danger');
       ok();
     },{once:true});
@@ -1002,7 +1022,7 @@ $('#takeVideoBtn').onclick=async()=>{
   $('#camBox').classList.add('rec');
   $('#camRecDot').classList.remove('hidden');
   $('#camRecTime').textContent='00:00';
-  $('#takeVideoBtn').textContent='⏹ 録画停止';
+  $('#takeVideoBtn').textContent='■ 録画停止';
   $('#takeVideoBtn').classList.add('danger');
   clearInterval(vidTimer);
   vidTimer=setInterval(()=>{
