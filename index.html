@@ -271,7 +271,7 @@ h2{font-size:16px;margin:0 0 8px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18c</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18d</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 <div id="mediaModal" class="hidden">
@@ -394,6 +394,7 @@ $('#gemDel').onclick=()=>{if(!confirm('保存したアクセスコードを削�
 gemUI();modeUI();
 const GL={ja:'ja-JP',zh:'zh-TW',en:'en-US'};
 let gemCtx=[],segRms=[],segT=null,gemQ=Promise.resolve(),gemFail=0,gemIn=0;
+let tempCapSR=null,tempLines=[];
 // ---------- 現場翻訳:配管・溶接の用語集(glossary.txt + 自分の用語) ----------
 let GLOSS='';const glossMine=()=>{try{return LS.getItem('myGloss')||''}catch(e){return ''}};
 const glossLines=t=>String(t||'').split('\n').map(x=>x.trim()).filter(x=>x&&!x.startsWith('#')&&x.includes('='));
@@ -469,6 +470,7 @@ function gemRender(m,res,t0){if(res.err){const e=res.err;gemFail++;lastErr=e.mes
   gemFail=0;gemOkAt=Date.now();$('#fallBox').classList.add('hidden');if(lastErr){lastErr='';$('#liveWarn').classList.add('hidden')}for(const it of res.arr)if(it&&it.text&&String(it.text).trim()){gemCtx.push({lang:it.lang,text:String(it.text).slice(0,60)});gemCtx=gemCtx.slice(m.site?-3:-2);}const norm=x=>String(x||'').replace(/[\s、。,.!?！？「」…ー〜~]/g,'');const recent=(m.lines||[]).slice(-6).map(l=>norm(l.text));const seenNow=[];
   res.arr=res.arr.filter(it=>{const n=norm(it&&it.text);if(!n)return false;const dup=[...recent,...seenNow].some(r=>r&&(r===n||(n.length>=4&&r.includes(n))||(r.length>=4&&n.includes(r)&&n.length-r.length<4)));seenNow.push(n);return !dup});
   for(const it of res.arr)if(it&&it.text&&String(it.text).trim()){addLine(String(it.text),{m,t:t0,lang:GL[it.lang]||'ja-JP',tr:String(it.tr||'').trim(),gem:true});if(m.site&&cur===m)siteShow(it)}
+  if(tempLines&&tempLines.length){while(tempLines.length){const item=tempLines.shift();if(item.t<t0+4&&item.el&&item.el.parentNode)item.el.remove();}}
   if(interimEl&&cur===m)interimEl.textContent=gemIn?'(Gemini が字幕を作成中…)':''}
 
 // ---------- 一覧 ----------
@@ -518,12 +520,13 @@ async function startMeeting(site){site=site===true;if(site&&!gemKey&&!SR){toast(
   const isGem=mode==='gem';const useRec=mode!=='cap',useCap=!isGem&&mode!=='rec'&&!!SR;
   if(!useRec&&!useCap){toast('このブラウザでは字幕が使えません。「録音」モードを選んでください');return}
   const now=Date.now();cur={id:now,start:now,site,name:site?`即時翻訳 ${new Date(now).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}`:($('#newName').value.trim()||`${new Date(now).toLocaleDateString('ja-JP')} 会議`),notes:'',summary:'',lines:[],langs:[{t:0,lang}],mode,gem:isGem,duration:0,status:'recording',audio:null,mime:'',useCap,media:[]};
+  tempLines=[];
   if(useRec){try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}catch(e){toast('マイクを使えません:'+e.message);cur=null;return}
     const mime=['audio/mp4','audio/webm;codecs=opus','audio/webm','audio/ogg'].find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(t))||'';
     try{mr=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream)}catch(e){toast('この端末では録音できません:'+e.message);stream.getTracks().forEach(t=>t.stop());cur=null;return}
     cur.mime=mr.mimeType||mime;seq=0;const mid=cur.id;
     mr.ondataavailable=e=>{if(e.data&&e.data.size)tx('chunks','readwrite',s=>s.put({mid,seq:seq++,blob:e.data}))};
-    mr.start(5000);if(isGem){lastErr='';gemFail=0;gemOkAt=0;gemSentAt=0;$('#fallBox').classList.add('hidden');startPCM(cur)}}
+    mr.start(5000);if(isGem){lastErr='';gemFail=0;gemOkAt=0;gemSentAt=0;$('#fallBox').classList.add('hidden');startPCM(cur);if(SR){try{tempCapSR=new SR();tempCapSR.lang=lang;tempCapSR.continuous=true;tempCapSR.interimResults=true;tempCapSR.onresult=e=>{let it='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal){const text=x[0].transcript.trim();if(text){const t=elapsed();const d=document.createElement('div');d.className='ln int';d.style.color='#888';d.textContent='📱 '+text;d._t=t;$('#caps').insertBefore(d,interimEl);tempLines.push({el:d,t});}}else{it+=x[0].transcript;}}};tempCapSR.onerror=()=>{};tempCapSR.onend=()=>{if(cur&&cur.gem&&tempCapSR)try{tempCapSR.start()}catch(_){}};tempCapSR.start();}catch(_){}}}
   await put(stripLive(cur));
   $('#caps').innerHTML='';interimEl=document.createElement('div');interimEl.className='ln int';$('#caps').appendChild(interimEl);
   $('#liveNotes').value='';$('#liveWarn').classList.add('hidden');
@@ -623,6 +626,8 @@ function kindUI(k){k=k==='meet'?'meet':'site';LS2.set('homeKind',k);$('#siteCard
 document.querySelectorAll('#kindSeg button').forEach(b=>b.onclick=()=>kindUI(b.dataset.k));kindUI(LS2.get('homeKind','site'));
 $('#startBtn').onclick=()=>startMeeting(false);$('#siteBtn').onclick=()=>startMeeting(true);
 $('#stopBtn').onclick=async()=>{if(!cur)return;if(!confirm(cur.site?'終了しますか?':'会議を終えますか?'))return;const m=cur;m.useCap=false;clearInterval(siteRetry);clearInterval(tick);clearInterval(srWatch);clearInterval(dgTimer);
+  if(tempCapSR){try{tempCapSR.stop()}catch(_){}tempCapSR=null;}
+  if(tempLines){while(tempLines.length){const item=tempLines.shift();if(item.el&&item.el.parentNode)item.el.remove();}}
   if(rec){const r=rec;rec=null;try{r.stop()}catch(e){}}
   if(m.gem){stopPCM(m);m.gem=false;
     toast('最後の字幕を作成中…');await Promise.race([gemQ,new Promise(ok=>setTimeout(ok,40000))]);
