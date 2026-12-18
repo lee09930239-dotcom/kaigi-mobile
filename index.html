@@ -84,6 +84,17 @@ h2{font-size:16px;margin:0 0 8px}
 #camBadge{position:absolute;top:8px;right:8px;background:rgba(0,0,0,0.65);color:#fff;font-size:12px;padding:3px 8px;border-radius:12px;font-weight:600}
 #camRecDot{position:absolute;top:8px;left:8px;display:inline-flex;align-items:center;gap:5px;background:rgba(198,40,40,0.85);color:#fff;font-size:12px;padding:3px 8px;border-radius:12px;font-weight:600}
 #camRecDot .dot{width:8px;height:8px;background:#fff}
+#camBox.folded{min-height:44px}
+#camBox.full{position:fixed;inset:0;z-index:60;margin:0;max-height:none;border-radius:0}
+#camBox.full #camVideo{max-height:none;height:100%}
+#camBox.full #camToggleFold{display:none}
+#camBox.full #camRecDot{top:calc(env(safe-area-inset-top,0px) + 50px);left:16px;font-size:16px}
+#camBox.full #camBadge{top:calc(env(safe-area-inset-top,0px) + 50px);right:16px}
+#camFullBar{display:none;position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 28px);justify-content:center;gap:28px;align-items:center}
+#camBox.full #camFullBar{display:flex}
+#camFullBar button{border-radius:50%;width:72px;height:72px;font-size:28px;border:3px solid #fff;background:rgba(0,0,0,.35);color:#fff;padding:0}
+#camFullBar #fullStop{width:84px;height:84px;background:#c62828;font-size:30px}
+.mthumb-wrap{position:relative}.mthumb-wrap .play{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:30px;text-shadow:0 1px 4px #000;pointer-events:none}
 #camToggleFold{position:absolute;bottom:8px;right:8px;background:rgba(0,0,0,0.6);color:#fff;font-size:12px;padding:3px 8px;border-radius:8px;border:0;min-height:30px}
 .media-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-top:10px}
 .media-card{background:var(--bg);border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
@@ -170,6 +181,7 @@ h2{font-size:16px;margin:0 0 8px}
     <div id="camRecDot" class="hidden"><span class="dot"></span><span id="camRecTime">00:00</span></div>
     <div id="camBadge">📷 0</div>
     <button id="camToggleFold">▲ 畳む</button>
+    <div id="camFullBar"><button id="fullPhoto">📷</button><button id="fullStop">⏹</button></div>
   </div>
   <div class="row" id="camBtns" style="margin:8px 0">
     <button id="takePhotoBtn" style="font-size:17px;min-height:48px">📷 写真</button>
@@ -258,7 +270,7 @@ h2{font-size:16px;margin:0 0 8px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18a</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18b</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 <div id="mediaModal" class="hidden">
@@ -772,6 +784,7 @@ mergeDev();
 function initCamUI(){
   $('#camBox').classList.add('hidden');
   $('#camVideo').classList.remove('hidden');
+  $('#camBox').classList.remove('folded','full');
   camFolded=false;
   $('#camToggleFold').textContent='▲ 畳む';
   updateCamBadge();
@@ -802,10 +815,12 @@ function closeCamStream(){
   if(camVideoEl)camVideoEl.srcObject=null;
   $('#camBox').classList.add('hidden');
   $('#camRecDot').classList.add('hidden');
+  $('#camBox').classList.remove('full');
 }
 $('#camToggleFold').onclick=()=>{
   camFolded=!camFolded;
   $('#camVideo').classList.toggle('hidden',camFolded);
+  $('#camBox').classList.toggle('folded',camFolded);
   $('#camToggleFold').textContent=camFolded?'▼ 開く':'▲ 畳む';
 };
 function fmtSecTag(s){
@@ -824,6 +839,7 @@ $('#takePhotoBtn').onclick=async()=>{
   if(camFolded){
     camFolded=false;
     $('#camVideo').classList.remove('hidden');
+    $('#camBox').classList.remove('folded');
     $('#camToggleFold').textContent='▲ 畳む';
   }
   await new Promise(r=>setTimeout(r,150));
@@ -856,6 +872,7 @@ async function stopCamRecording(){
     vidRec.addEventListener('stop',()=>{
       clearInterval(vidTimer);
       $('#camRecDot').classList.add('hidden');
+      $('#camBox').classList.remove('full');
       $('#takeVideoBtn').textContent='🎥 動画';
       $('#takeVideoBtn').classList.remove('danger');
       ok();
@@ -873,6 +890,7 @@ $('#takeVideoBtn').onclick=async()=>{
   if(camFolded){
     camFolded=false;
     $('#camVideo').classList.remove('hidden');
+    $('#camBox').classList.remove('folded');
     $('#camToggleFold').textContent='▲ 畳む';
   }
   const isMp4=MediaRecorder.isTypeSupported('video/mp4');
@@ -886,6 +904,8 @@ $('#takeVideoBtn').onclick=async()=>{
   }
   const sec0=elapsed();
   vidStart=Date.now();
+  let thumb=null;
+  try{const v=$('#camVideo');if(v.videoWidth){const tw=480,th=Math.round(v.videoHeight*tw/v.videoWidth);const tc=document.createElement('canvas');tc.width=tw;tc.height=th;tc.getContext('2d').drawImage(v,0,0,tw,th);tc.toBlob(b=>{thumb=b},'image/jpeg',0.8)}}catch(_){}
   vidRec.ondataavailable=e=>{if(e.data&&e.data.size)vidChunks.push(e.data);};
   vidRec.onstop=()=>{
     if(!vidChunks.length||!cur)return;
@@ -894,14 +914,15 @@ $('#takeVideoBtn').onclick=async()=>{
     const idx=pad(cur.media.length+1);
     const seqTag=fmtSecTag(sec0);
     const name=`00${idx}_${seqTag}.${ext}`.slice(-18);
-    const item={id:Date.now(),type:'video',name,sec:sec0,time:hms(new Date(cur.start+sec0*1000)),blob};
+    const item={id:Date.now(),type:'video',name,sec:sec0,time:hms(new Date(cur.start+sec0*1000)),blob,thumb};
     cur.media.push(item);
     saveSoon();
     updateCamBadge();
     toast(`🎥 保存しました（${fmtSecColon(sec0)}）`);
     vidRec=null;
   };
-  vidRec.start(1000);
+  vidRec.start(); // iPhone: timeslice を付けると mp4 の長さが壊れる
+  $('#camBox').classList.add('full');
   $('#camRecDot').classList.remove('hidden');
   $('#camRecTime').textContent='00:00';
   $('#takeVideoBtn').textContent='⏹ 録画停止';
@@ -910,9 +931,11 @@ $('#takeVideoBtn').onclick=async()=>{
   vidTimer=setInterval(()=>{
     const el=(Date.now()-vidStart)/1000;
     $('#camRecTime').textContent=fmtSecColon(el);
-    if(el>=60)stopCamRecording();
+    if(el>=180)stopCamRecording();
   },500);
 };
+$('#fullStop').onclick=()=>stopCamRecording();
+$('#fullPhoto').onclick=()=>$('#takePhotoBtn').click();
 
 let currentMediaUrls=[];
 function clearMediaUrls(){
@@ -931,7 +954,8 @@ function renderMediaDetail(){
     const url=URL.createObjectURL(it.blob);
     currentMediaUrls.push(url);
     const isV=it.type==='video';
-    const mediaHtml=isV?`<video class="media-thumb" src="${url}" preload="metadata" data-idx="${i}"></video>`:`<img class="media-thumb" src="${url}" loading="lazy" data-idx="${i}">`;
+    let turl='';if(isV&&it.thumb){turl=URL.createObjectURL(it.thumb);currentMediaUrls.push(turl)}
+    const mediaHtml=isV?(turl?`<div class="mthumb-wrap"><img class="media-thumb" src="${turl}" data-idx="${i}"><span class="play">▶</span></div>`:`<video class="media-thumb" src="${url}" preload="metadata" data-idx="${i}"></video>`):`<img class="media-thumb" src="${url}" loading="lazy" data-idx="${i}">`;
     return `<div class="media-card" data-idx="${i}">${mediaHtml}<div class="info"><b>${isV?'🎥':'📷'} ${esc(it.name)}</b><div class="note">${it.time||''} (${dur(it.sec)})</div></div><div class="btns"><button class="shareBtn">共有</button><button class="dlBtn">⬇</button></div></div>`;
   }).join('');
   el.querySelectorAll('.media-thumb').forEach(t=>t.onclick=()=>{const idx=+t.dataset.idx;openMediaModal(list[idx]);});
