@@ -280,7 +280,7 @@ h2{font-size:16px;margin:0 0 8px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18g</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18h</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 <div id="mediaModal" class="hidden">
@@ -650,8 +650,11 @@ $('#stopBtn').onclick=async()=>{if(!cur)return;if(!confirm(cur.site?'終了し�
   if(mr&&mr.state!=='inactive'){await new Promise(ok=>{mr.addEventListener('stop',()=>setTimeout(ok,300),{once:true});mr.stop()})}
   stream&&stream.getTracks().forEach(t=>t.stop());stream=null;mr=null;try{wake&&wake.release()}catch(e){}
   try{tgt=LS.getItem('tgt2')||'off';if(m.site)lang=LS.getItem('lang')||'ja-JP'}catch(e){}setTgtUI();
-  m.duration=elapsed();m.notes=$('#liveNotes').value;{const g=(m.gaps||[])[(m.gaps||[]).length-1];if(g&&g.e==null)g.e=m.duration}cur=null;await finalize(m);await openDetail(m.id);
+  m.duration=elapsed();m.notes=$('#liveNotes').value;{const g=(m.gaps||[])[(m.gaps||[]).length-1];if(g&&g.e==null)g.e=m.duration}capGaps(m);cur=null;await finalize(m);await openDetail(m.id);
   if((m.gaps||[]).some(g=>g.e-g.s>=3)&&gemKey&&GEM_PROXY)backfill(m)};
+// 字幕が 20 秒以上出なかった区間も「抜け」として記録(Gemini が止まった時など)。会議後に録音から自動で補う
+function capGaps(m){if(m.mode==='rec')return;const ts=(m.lines||[]).map(r=>r.t).sort((a,b)=>a-b);const pts=[0,...ts,m.duration||0];m.gaps=m.gaps||[];
+  for(let i=1;i<pts.length;i++){const s=pts[i-1],e=pts[i];if(e-s>=20&&!m.gaps.some(g=>g.s<e&&(g.e==null?1e9:g.e)>s))m.gaps.push({s:Math.max(0,s-1),e})}}
 // 画面が消えていた間(字幕が止まっていた間)の字幕を、録音から Gemini で作る
 async function backfill(m){if(backfill.busy)return;const gaps=(m.gaps||[]).filter(g=>g.e-g.s>=3);if(!gaps.length||!(m.audio&&m.audio.size))return;
   if(!gemKey||!GEM_PROXY)return toast('この機能は共有リンクから開いたときだけ使えます');backfill.busy=1;const st=$('#fillMsg');const say=t=>{st.textContent=t;st.classList.remove('hidden')};
@@ -664,7 +667,7 @@ async function backfill(m){if(backfill.busy)return;const gaps=(m.gaps||[]).filte
       const res=await gemFetch(blob);if(res.err){if([401,403].includes(res.err.status))throw res.err;continue}
       for(const it of res.arr)if(it&&it.text&&String(it.text).trim()){addLine(String(it.text),{m,t:a,lang:GL[it.lang]||'ja-JP',tr:String(it.tr||'').trim(),gem:true});added++;gemCtx.push({lang:it.lang})}}
     m.lines.sort((x,y)=>x.t-y.t);m.gaps=(m.gaps||[]).map(g=>Object.assign(g,{filled:true}));await put(m);if(doc&&doc.id===m.id){doc=m;openDetail(m.id)}
-    say(added?`✓ 画面が消えていた間の字幕を ${added} 行追加しました`:'追加できる字幕はありませんでした(無音だった可能性)')}
+    say(added?`✓ 字幕が抜けていた部分を ${added} 行追加しました`:'追加できる字幕はありませんでした(無音だった可能性)')}
   catch(e){say('字幕を作れませんでした:'+e.message+'(録音はそのまま残っています)')}finally{backfill.busy=0}}
 async function finalize(m){const ch=await chunksOf(m.id);if(ch.length)m.audio=new Blob(ch,{type:(m.mime||'audio/webm').split(';')[0]});
   if(!m.duration&&m.lines.length)m.duration=m.lines[m.lines.length-1].t;m.status='done';await put(m);await delChunks(m.id)}
@@ -720,6 +723,7 @@ async function openDetail(id){doc=await get(id);if(!doc)return;const m=doc;
   const noTx=!m.lines.length;$('#noTx').classList.toggle('hidden',!noTx);$('#copyBtn').disabled=noTx;$('#dlTx').disabled=noTx;
   const hasA=!!(m.audio&&m.audio.size);$('#shareAudio').disabled=!hasA;$('#dlAudio').disabled=!hasA;
   $('#audioInfo').textContent=hasA?`録音ファイル:${(m.audio.size/1048576).toFixed(1)} MB(${extOf(m.audio.type)})`:'録音ファイルはありません(字幕だけモード)';
+  if(m.status!=='recording')capGaps(m);
   $('#fillRow').classList.toggle('hidden',!(hasA&&gemKey&&GEM_PROXY&&(m.gaps||[]).some(g=>g.e-g.s>=3&&!g.filled)));if(!backfill.busy)$('#fillMsg').classList.add('hidden');
   const g=!!(gemKey&&GEM_PROXY);$('#gemSumBox').classList.toggle('hidden',!g);$('#gemSumOff').classList.toggle('hidden',g);$('#copyBox').open=!g;$('#revBox').classList.toggle('hidden',!g);$('#revNote').textContent='';$('#gemSum').disabled=noTx;
   editing=false;$('#editTx').textContent='✏️ 編集';renderLines();smLang=dgLang==='ja'?'ja':'zh';smRender();
@@ -905,7 +909,7 @@ $('#takePhotoBtn').onclick=async()=>{
   },'image/jpeg',0.85);
 };
 // 動画にも音を入れる:録音中のマイクを複製して映像と合わせる(元の録音は止めない)
-function vidSrc(){if(IOS_DEV)return camStream;try{const a=stream&&stream.getAudioTracks()[0];if(a&&a.readyState==='live')return new MediaStream([...camStream.getVideoTracks(),a.clone()])}catch(e){}return camStream}
+function vidSrc(){try{const a=stream&&stream.getAudioTracks()[0];if(a&&a.readyState==='live')return new MediaStream([...camStream.getVideoTracks(),a.clone()])}catch(e){}return camStream}
 // 撮影したことが分かるように:白く光らせて、撮った写真を左下に 1.5 秒出す
 function shotFx(blob){const box=$('#camBox');const f=document.createElement('div');f.style.cssText='position:absolute;inset:0;background:#fff;opacity:.85;transition:opacity .35s;pointer-events:none;z-index:5';box.appendChild(f);requestAnimationFrame(()=>requestAnimationFrame(()=>f.style.opacity='0'));setTimeout(()=>f.remove(),450);
   try{const u=URL.createObjectURL(blob);const im=document.createElement('img');im.src=u;im.style.cssText='position:absolute;left:10px;bottom:46px;width:84px;height:84px;object-fit:cover;border:3px solid #fff;border-radius:10px;box-shadow:0 2px 8px #0008;z-index:6;transition:opacity .3s';box.appendChild(im);setTimeout(()=>{im.style.opacity='0';setTimeout(()=>{im.remove();URL.revokeObjectURL(u)},350)},1500)}catch(e){}}
