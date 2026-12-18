@@ -283,7 +283,7 @@ h2{font-size:16px;margin:0 0 8px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18k</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18l</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 <div id="mediaModal" class="hidden">
@@ -377,7 +377,7 @@ try{const u=new URL(location.href),c=u.searchParams.get('c');if(c){gemKey=c.trim
 async function gp(op,model,body,signal){const r=await fetch(GEM_PROXY,{method:'POST',signal,headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({c:gemKey,op,model,body})});
   const o=await r.json();const st=+o.status||500;return {status:st,ok:st>=200&&st<300,json:async()=>o.data||{}}}
 // 字幕は速さ優先:軽量(lite)モデルを先に。404(提供終了)のモデルは次回から飛ばす
-let GEM_MODELS=['gemini-3.8-flash','gemini-flash-latest','gemini-3.8-flash-lite','gemini-flash-lite-latest'];let gemThink=true;const gemDead=new Set();let gemListed=false;
+let GEM_MODELS=['gemini-3.8-flash','gemini-flash-latest','gemini-3.8-flash-lite','gemini-flash-lite-latest'];let gemThink='minimal',gemFastOk='';const gemDead=new Set();let gemListed=false;
 // Google はモデルをよく入れ替えるので、このキーで今使えるモデルを Google に問い合わせて並べ直す(精度の高い flash → 軽い flash-lite の順)
 async function gemDiscover(){if(gemListed)return;gemListed=true;try{const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),5000);const r=await gp('models',undefined,undefined,ac.signal).finally(()=>clearTimeout(tm));if(!r.ok)return;const j=await r.json();
   const ok=(j.models||[]).filter(x=>(x.supportedGenerationMethods||[]).includes('generateContent')).map(x=>String(x.name).replace(/^models\//,'')).filter(n=>/^gemini-[\d.]+-flash(-lite)?$/.test(n));
@@ -385,11 +385,11 @@ async function gemDiscover(){if(gemListed)return;gemListed=true;try{const ac=new
   if(ok.length)GEM_MODELS=[...new Set([...ok.slice(0,4),...GEM_MODELS])]}catch(e){}}
 function gemUI(){$('#gemSet').hidden=true;if(!GEM_PROXY)gemKey='';$('#gemOpt').hidden=!gemKey;if(gemKey&&!gemUI.done){$('#mode').value='gem';gemUI.done=1}$('#gemBadge').textContent=gemKey?'(設定済み)':'';$('#gemKey').value=gemKey===DEFAULT_CODE?'':gemKey;
   if(!gemKey&&$('#mode').value==='gem')$('#mode').value='both';if(window.modeUI)modeUI()}
-async function gemCall(parts,json,ms=60000){await gemDiscover();let last='',lastSt=0;for(const md of GEM_MODELS){if(gemDead.has(md))continue;const ac=new AbortController();const t=setTimeout(()=>ac.abort(),ms);
-  try{const r=await gp('gen',md,{contents:[{parts}],generationConfig:Object.assign(json?{responseMimeType:'application/json',temperature:0}:{temperature:0},gemThink?{thinkingConfig:{thinkingLevel:'minimal'}}:{})},ac.signal);
-    const j=await r.json().catch(()=>({}));if(r.status===400&&gemThink&&/think/i.test(JSON.stringify(j))){gemThink=false;clearTimeout(t);return gemCall(parts,json,ms)}if(r.status===404)gemDead.add(md);if([404,429,500,503].includes(r.status)){if(r.status!==404||!lastSt||lastSt===404){last=r.status+' '+((j.error&&j.error.message)||'');lastSt=r.status}continue}
+async function gemCall(parts,json,ms=60000,fast){await gemDiscover();let last='',lastSt=0;const list=fast?[...new Set([gemFastOk,...GEM_MODELS.filter(x=>/lite/.test(x)),...GEM_MODELS])].filter(Boolean):GEM_MODELS;for(const md of list){if(gemDead.has(md))continue;const ac=new AbortController();const t=setTimeout(()=>ac.abort(),ms);
+  try{const r=await gp('gen',md,{contents:[{parts}],generationConfig:Object.assign(json?{responseMimeType:'application/json',temperature:0}:{temperature:0},gemThink?{thinkingConfig:{thinkingLevel:gemThink}}:{})},ac.signal);
+    const j=await r.json().catch(()=>({}));if(r.status===400&&gemThink&&/think/i.test(JSON.stringify(j))){gemThink=gemThink==='minimal'?'low':false;clearTimeout(t);return gemCall(parts,json,ms,fast)}if(r.status===404)gemDead.add(md);if([404,429,500,503].includes(r.status)){if(r.status!==404||!lastSt||lastSt===404){last=r.status+' '+((j.error&&j.error.message)||'');lastSt=r.status}continue}
     if(!r.ok){const e=new Error((j.error&&j.error.message)||('HTTP '+r.status));e.status=r.status;throw e}
-    return ((j.candidates||[])[0]?.content?.parts||[]).map(p=>p.text||'').join('')}
+    if(fast)gemFastOk=md;return ((j.candidates||[])[0]?.content?.parts||[]).map(p=>p.text||'').join('')}
   catch(e){if(e.name==='AbortError'){last='応答なし';lastSt=lastSt||-1;continue}throw e}finally{clearTimeout(t)}}
   const e=new Error(lastSt===503||lastSt===500?'Gemini が混雑しています。少し待ってからお試しください':lastSt===429?'Gemini が混み合っています(無料枠の上限)。少し待つか通常モードをお使いください':lastSt===-1?'Gemini から応答がありません(混雑またはネットワーク)':'使えるモデルが見つかりません('+last+')');e.status=lastSt;throw e}
 $('#gemSave').onclick=async()=>{const k=$('#gemKey').value.trim();if(!k)return toast('アクセスコードを入力してください');const old=gemKey;gemKey=k;
@@ -457,7 +457,7 @@ function flushSeg(m){if(!actx||!abuf.length)return;const ch=abuf;abuf=[];segRms=
   if(interimEl&&cur===m)interimEl.textContent='(Gemini が字幕を作成中…)';gemQ=gemQ.then(()=>pr.then(res=>gemRender(m,res,t0)))}
 function stopPCM(m){clearInterval(segT);flushSeg(m);try{aproc&&aproc.disconnect();actx&&actx.close()}catch(e){}actx=null;aproc=null}
 async function gemFetch(blob){try{const parts=[{text:gemPrompt()},{inline_data:{mime_type:blob.type,data:await b64(blob)}}];let txt;
-  try{txt=await gemCall(parts,true,20000)}catch(e){if(e.status===400||e.status===401||e.status===403)throw e;await new Promise(ok=>setTimeout(ok,1500));txt=await gemCall(parts,true,20000)}
+  try{txt=await gemCall(parts,true,20000,true)}catch(e){if(e.status===400||e.status===401||e.status===403)throw e;await new Promise(ok=>setTimeout(ok,1500));txt=await gemCall(parts,true,20000,true)}
   let arr=[];try{arr=JSON.parse(txt)}catch(e){const mm=txt.match(/\[[\s\S]*\]/);if(mm)try{arr=JSON.parse(mm[0])}catch(_){}}return {arr:Array.isArray(arr)?arr:[]}}catch(e){return {err:e}}}
 let sbLast=null,siteRetry=null;
 // 即時翻訳の備え:Gemini(中継)が使えないときは、端末の音声認識+無料翻訳(MyMemory)で最低限の翻訳を続け、2 分ごとに Gemini へ戻れるか試す
