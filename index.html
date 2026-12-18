@@ -166,6 +166,20 @@ h2{font-size:16px;margin:0 0 8px}
   <label for="liveNotes" id="liveNotesL">メモ(会議中に書けます)</label>
   <textarea id="liveNotes" placeholder="大事な数字・決まったことなど"></textarea>
   <div style="margin-top:12px"><button id="stopBtn" class="primary big" style="background:var(--ng);border-color:var(--ng)">■ 会議を終える</button></div>
+  <div id="camBox" class="hidden" style="margin-top:12px">
+    <div class="row">
+      <button id="camPhotoBtn" class="primary" style="min-height:48px;font-size:16px">📷 写真</button>
+      <button id="camVideoBtn" class="primary" style="min-height:48px;font-size:16px">🎥 動画</button>
+    </div>
+    <div id="camPrevWrap" class="hidden" style="position:relative;margin-top:8px;background:#000;border-radius:10px;overflow:hidden">
+      <video id="camVideoPrev" autoplay playsinline muted style="width:100%;max-height:30vh;object-fit:cover;display:block"></video>
+      <div style="position:absolute;top:6px;right:6px;display:flex;gap:6px">
+        <button id="camClosePrev" style="min-height:32px;padding:4px 10px;font-size:12px;background:rgba(0,0,0,0.6);color:#fff;border:0">收起</button>
+      </div>
+    </div>
+    <div id="camStats" class="note" style="margin-top:4px"></div>
+  </div>
+  <input type="file" id="camFallbackFile" accept="image/*" capture="environment" class="hidden">
 </section>
 
 <!-- 会議の記録 -->
@@ -219,6 +233,11 @@ h2{font-size:16px;margin:0 0 8px}
     <div class="row" style="margin-top:8px"><button id="dlTx">⬇ 文字起こし (.txt)</button></div>
     <p class="note">「送る」で LINE・メール・Google ドライブなどに送れます。パソコン版の「録音を取り込む」で入れると、パソコンで認識し直して翻訳付きの議事録が作れます。</p>
   </div>
+  <div class="card hidden" id="mediaCard">
+    <h2>写真・動画 (<span id="mediaCount">0</span>)</h2>
+    <div id="mediaList" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"></div>
+    <div class="row"><button id="shareAllMedia">📤 全部共有</button></div>
+  </div>
   <div class="card">
     <div style="display:flex;align-items:center;gap:8px"><h2 style="flex:1;margin:0">文字起こし</h2><button id="editTx" style="min-height:38px;padding:6px 12px">✏️ 編集</button></div>
     <p class="note hidden" id="editNote">文字をタップして直せます(自動保存)。🗑 でその行を削除。</p>
@@ -227,7 +246,7 @@ h2{font-size:16px;margin:0 0 8px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-17e</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18a</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 
@@ -457,7 +476,211 @@ function startSR(){if(!SR||!cur)return;itStart=0;const r=new SR();rec=r;r.lang=l
     else if(e.error==='audio-capture')warn('字幕用にマイクが使えません。「字幕だけ」または「録音だけ」モードをお試しください')};
   r.onend=()=>{if(rec===r)rec=null;interimEl&&(interimEl.textContent='');if(cur&&cur.useCap&&document.visibilityState==='visible')setTimeout(()=>{if(cur&&!rec)startSR()},250)};
   try{r.start()}catch(e){rec=null}}
-async function startMeeting(site){site=site===true;if(site&&!gemKey&&!SR){toast('このブラウザでは翻訳できません。Android は Chrome、iPhone は Safari で開いてください');return}
+async // ---------- カメラ・ビデオ機能 ----------
+let camStream=null, camVideoRecorder=null, camVideoChunks=[], isRecordingVideo=false, camVideoStartTime=0, photoVideoItems=[];
+
+function formatSecToTimeStr(sec){
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  const mm = String(m).padStart(2, '0');
+  const ss = String(s).padStart(2, '0');
+  const mFull = Math.floor(sec / 60);
+  const sPart = Math.floor(sec % 60);
+  return `${pad(mFull)}m${pad(sPart)}s`;
+}
+
+function formatSecToClock(sec){
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${pad(m)}:${pad(s)}`;
+}
+
+async function initCamera(){
+  if(camStream) return true;
+  try{
+    const isIOS = /iP(hone|od|ad)/.test(navigator.userAgent);
+    const beforeActive = stream && stream.getAudioTracks().length && stream.getAudioTracks()[0].readyState === 'live';
+    
+    camStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+    
+    if(isIOS && stream && stream.getAudioTracks().length){
+      const afterActive = stream.getAudioTracks()[0].readyState === 'live';
+      if(!beforeActive || !afterActive){
+        try{ camStream.getTracks().forEach(t=>t.stop()); }catch(e){}
+        camStream = null;
+        toast('iOS でカメラ起動時に録音中断が検知されたため、フォールバックに切り替えます');
+        $('#camFallbackFile').click();
+        return false;
+      }
+    }
+    
+    const videoEl = $('#camVideoPrev');
+    videoEl.srcObject = camStream;
+    $('#camPrevWrap').classList.remove('hidden');
+    return true;
+  }catch(e){
+    toast('カメラ権限が拒否されたか、サポートされていません');
+    return false;
+  }
+}
+
+$('#camPhotoBtn').onclick = async () => {
+  if(!camStream){
+    const ok = await initCamera();
+    if(!ok) return;
+  }
+  const videoEl = $('#camVideoPrev');
+  if(!videoEl.videoWidth) return toast('カメラの準備ができていません');
+  
+  const canvas = document.createElement('canvas');
+  let w = videoEl.videoWidth;
+  let h = videoEl.videoHeight;
+  const maxDim = 1920;
+  if(w > maxDim || h > maxDim){
+    if(w > h){ h = Math.round(h * maxDim / w); w = maxDim; }
+    else { w = Math.round(w * maxDim / h); h = maxDim; }
+  }
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(videoEl, 0, 0, w, h);
+  
+  canvas.toBlob(async (blob)=>{
+    if(!blob) return;
+    const sec = Math.floor(elapsed());
+    const timeStr = formatSecToTimeStr(sec);
+    const countNum = (photoVideoItems.length + 1);
+    const fileName = String(countNum).padStart(4, '0') + '_' + timeStr + '.jpg';
+    
+    const item = {id: Date.now() + Math.random(), type: 'photo', sec, timeStr, name: fileName, blob, thumbUrl: URL.createObjectURL(blob)};
+    photoVideoItems.push(item);
+    if(cur){ cur.photoVideoItems = photoVideoItems; saveSoon(); }
+    updateMediaUI();
+    toast(`📷 保存しました (${formatSecToClock(sec)})`);
+  }, 'image/jpeg', 0.85);
+};
+
+$('#camVideoBtn').onclick = async () => {
+  if(!isRecordingVideo){
+    if(!camStream){
+      const ok = await initCamera();
+      if(!ok) return;
+    }
+    const mime = ['video/mp4','video/webm;codecs=vp8','video/webm'].find(t=>window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+    try{
+      camVideoChunks = [];
+      camVideoRecorder = mime ? new MediaRecorder(camStream, {mimeType: mime}) : new MediaRecorder(camStream);
+      camVideoRecorder.ondataavailable = e => { if(e.data && e.data.size) camVideoChunks.push(e.data); };
+      camVideoRecorder.onstop = () => {
+        const vBlob = new Blob(camVideoChunks, {type: camVideoRecorder.mimeType || 'video/mp4'});
+        const sec = Math.floor(camVideoStartTime);
+        const timeStr = formatSecToTimeStr(sec);
+        const countNum = (photoVideoItems.length + 1);
+        const ext = vBlob.type.includes('webm') ? 'webm' : 'mp4';
+        const fileName = String(countNum).padStart(4, '0') + '_' + timeStr + '.' + ext;
+        
+        const item = {id: Date.now() + Math.random(), type: 'video', sec, timeStr, name: fileName, blob: vBlob, thumbUrl: URL.createObjectURL(vBlob)};
+        photoVideoItems.push(item);
+        if(cur){ cur.photoVideoItems = photoVideoItems; saveSoon(); }
+        updateMediaUI();
+        toast(`🎥 動画保存しました (${formatSecToClock(sec)})`);
+      };
+      camVideoStartTime = elapsed();
+      camVideoRecorder.start();
+      isRecordingVideo = true;
+      $('#camVideoBtn.primary, #camVideoBtn').textContent = '⏹ 停止';
+      $('#camVideoBtn').style.background = 'var(--ng)';
+      $('#camVideoBtn').style.borderColor = 'var(--ng)';
+      
+      setTimeout(()=>{
+        if(isRecordingVideo && camVideoRecorder && camVideoRecorder.state === 'recording'){
+          camVideoRecorder.stop();
+          isRecordingVideo = false;
+          $('#camVideoBtn').textContent = '🎥 動画';
+          $('#camVideoBtn').style.background = '';
+          $('#camVideoBtn').style.borderColor = '';
+        }
+      }, 60000);
+    }catch(e){
+      toast('動画の録画を開始できません:' + e.message);
+    }
+  } else {
+    if(camVideoRecorder && camVideoRecorder.state === 'recording'){
+      camVideoRecorder.stop();
+    }
+    isRecordingVideo = false;
+    $('#camVideoBtn').textContent = '🎥 動画';
+    $('#camVideoBtn').style.background = '';
+    $('#camVideoBtn').style.borderColor = '';
+  }
+};
+
+$('#camClosePrev').onclick = () => {
+  $('#camPrevWrap').classList.add('hidden');
+};
+
+$('#camFallbackFile').onchange = e => {
+  const file = e.target.files[0];
+  if(!file) return;
+  const sec = Math.floor(elapsed());
+  const timeStr = formatSecToTimeStr(sec);
+  const countNum = (photoVideoItems.length + 1);
+  const fileName = String(countNum).padStart(4, '0') + '_' + timeStr + '.jpg';
+  const item = {id: Date.now() + Math.random(), type: 'photo', sec, timeStr, name: fileName, blob: file, thumbUrl: URL.createObjectURL(file)};
+  photoVideoItems.push(item);
+  if(cur){ cur.photoVideoItems = photoVideoItems; saveSoon(); }
+  updateMediaUI();
+  toast(`📷 保存しました (${formatSecToClock(sec)})`);
+  e.target.value = '';
+};
+
+function updateMediaUI(){
+  const count = photoVideoItems.length;
+  $('#camStats').textContent = count ? `保存済み: ${count} 件` : '';
+  const card = $('#mediaCard');
+  if(card) card.classList.toggle('hidden', count === 0);
+  $('#mediaCount').textContent = count;
+  const listEl = $('#mediaList');
+  if(!listEl) return;
+  listEl.innerHTML = photoVideoItems.map((item, idx)=>{
+    return `<div style="border:1px solid var(--line);border-radius:8px;padding:6px;width:100px;text-align:center;background:var(--bg);cursor:pointer" data-midx="${idx}">
+      ${item.type==='photo'?`<img src="${item.thumbUrl}" style="width:80px;height:60px;object-fit:cover;border-radius:4px">`:`<video src="${item.thumbUrl}" style="width:80px;height:60px;object-fit:cover;border-radius:4px"></video>`}
+      <div style="font-size:11px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(item.name)}</div>
+    </div>`;
+  }).join('');
+  listEl.querySelectorAll('[data-midx]').forEach(el=>{
+    el.onclick = () => {
+      const idx = +el.dataset.midx;
+      const item = photoVideoItems[idx];
+      if(!item) return;
+      const w = window.open('', '_blank');
+      if(w){
+        w.document.write(`<html><head><title>${esc(item.name)}</title></head><body style="margin:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh">
+        ${item.type==='photo'?`<img src="${item.thumbUrl}" style="max-width:100%;max-height:80vh">`:`<video src="${item.thumbUrl}" controls autoplay style="max-width:100%;max-height:80vh"></video>`}
+        <p style="color:#fff;font-family:sans-serif;margin-top:10px">${esc(item.name)}</p>
+        </body></html>`);
+        w.document.close();
+      }
+    };
+  });
+}
+
+$('#shareAllMedia').onclick = async () => {
+  if(!photoVideoItems.length) return;
+  const files = photoVideoItems.map(item => new File([item.blob], item.name, {type: item.blob.type}));
+  if(navigator.share && (!navigator.canShare || navigator.canShare({files})) ){
+    try{
+      await navigator.share({files, title: doc ? doc.name : '会議の写真・動画'});
+      return;
+    }catch(e){ if(e.name === 'AbortError') return; }
+  }
+  for(const item of photoVideoItems){
+    download(item.blob, item.name);
+  }
+  toast('一括共有に非対応のため、ファイルを個別ダウンロードしました');
+};
+
+function startMeeting(site){site=site===true;if(site&&!gemKey&&!SR){toast('このブラウザでは翻訳できません。Android は Chrome、iPhone は Safari で開いてください');return}
   if(!(site&&LS2.get('siteOK',''))&&!confirm('相手の方に「録音・文字起こしをする」ことを伝えて、了承をもらいましたか?'))return;if(site)LS2.set('siteOK','1');
   let mode=site?((gemKey&&!SR)?'gem':'sitebasic'):$('#mode').value==='gem'&&!gemKey?'both':$('#mode').value;
   if(!navigator.onLine&&mode!=='rec'){mode='rec';toast('ネットに接続していないので「録音だけ」で始めます')}
@@ -479,6 +702,10 @@ async function startMeeting(site){site=site===true;if(site&&!gemKey&&!SR){toast(
   if(site){tgt='auto';lang=LS2.get('siteSpk','ja-JP')}$('#siteBig').classList.toggle('hidden',!site);$('#liveNotesL').classList.toggle('hidden',site);$('#liveNotes').classList.toggle('hidden',site);if(site){sbLast=null;$('#sbTr').textContent='';$('#sbSrc').textContent='';$('#sbTime').textContent='話すと、ここに訳が大きく出ます';$('#sbSpeak').disabled=true;$('#liveMode').textContent='🗣 即時翻訳';siteEng()}dgLang=site?LS2.get('siteLang','zh'):LS2.get('dgLang','ja');
   if(!useCap&&!isGem)interimEl.textContent='(字幕なしモード。録音は続いています)';
   setLangUI();show('live');keepAwake();if(useCap)startSR();dgStart();if(site&&mode==='sitebasic'&&gemKey)siteRetryStart(cur,true);
+  photoVideoItems = [];
+  $('#camBox').classList.remove('hidden');
+  $('#camPrevWrap').classList.add('hidden');
+  $('#camStats').textContent = '';
   clearInterval(srWatch);if(useCap)srWatch=setInterval(()=>{if(!cur||!rec)return;const t=interimEl.textContent;if(itStart&&(Date.now()-itStart>10000||t.length>90||(cur.site&&t&&Date.now()-itChg>1800)))forceCommit()},1000);
   tick=setInterval(()=>{const s=Math.floor(elapsed());$('#timer').textContent=(s>=3600?pad(Math.floor(s/3600))+':':'')+pad(Math.floor(s%3600/60))+':'+pad(s%60)},500)}
 $('#toManual').onclick=()=>meetFallback(cur,false);
@@ -604,6 +831,10 @@ $('#delAll').onclick=async()=>{if(cur)return toast('会議中は削除できま�
 
 // ---------- 会議の記録 ----------
 let doc=null;
+function promptOf(m){const pvItems = m.photoVideoItems || [];
+  const photoLines = pvItems.map(item => `[写真 ${item.name}]`).join('\n');
+  return [PROMPT,'----',`会議名:${m.name}`,`日時:${d.toLocaleString('ja-JP')}(${dur(m.duration)})`,'',photoLines,'','■ メモ',(m.notes||'').trim()||'(なし)','','■ 文字起こし',txLines(m)].join('\n');}
+
 const PROMPT=`【議事録作成のお願い】
 あなたは会議の議事録を作るアシスタントです。このメッセージには「作り方の指示」と、「----」の行より後に「会議の情報・メモ・文字起こし」がすべて入っています。ほかのファイルを探したり質問を返したりせず、このメッセージだけを読んで、すぐに議事録を作ってください。
 
@@ -644,6 +875,8 @@ function promptOf(m){const d=new Date(m.start);return [PROMPT,'----',`会議名:
 async function openDetail(id){doc=await get(id);if(!doc)return;const m=doc;
   $('#dName').value=m.name||'';$('#dNotes').value=m.notes||'';$('#dSummary').value=m.summary||'';
   $('#dInfo').textContent=`${new Date(m.start).toLocaleString('ja-JP')}・${dur(m.duration)}・文字起こし ${m.lines.length} 行`;
+  photoVideoItems = m.photoVideoItems || [];
+  updateMediaUI();
   const noTx=!m.lines.length;$('#noTx').classList.toggle('hidden',!noTx);$('#copyBtn').disabled=noTx;$('#dlTx').disabled=noTx;
   const hasA=!!(m.audio&&m.audio.size);$('#shareAudio').disabled=!hasA;$('#dlAudio').disabled=!hasA;
   $('#audioInfo').textContent=hasA?`録音ファイル:${(m.audio.size/1048576).toFixed(1)} MB(${extOf(m.audio.type)})`:'録音ファイルはありません(字幕だけモード)';
@@ -665,7 +898,18 @@ $('#smZh').onclick=()=>smSet('zh');$('#smJa').onclick=()=>smSet('ja');
 $('#smCopy').onclick=async()=>{const r=smData();if(!r||!r.data)return;const ok=await copyText(`${doc.name}\n\n`+smText(r.data,DG[smLang]));flash($('#smCopy'),ok?'✓ コピーしました':'コピーできません')};
 $('#fillBtn').onclick=()=>{if(doc){$('#fillRow').classList.add('hidden');backfill(doc)}};
 function renderLines(){const m=doc,el=$('#dLines');el.classList.toggle('editing',editing);$('#editNote').classList.toggle('hidden',!editing);
-  if(!editing){el.innerHTML=m.lines.length?m.lines.map(r=>`<div class="ln"><small>${r.time}</small>${esc(r.text)}${r.tr?`<div class="trl">→ ${esc(r.tr)}</div>`:''}</div>`).join(''):'<p class="note">なし</p>';return}
+  if(!editing){
+    el.innerHTML = m.lines.length ? m.lines.map((r, i) => {
+      const pvItems = m.photoVideoItems || [];
+      const matchedItem = pvItems.reduce((prev, curr) => {
+        return (Math.abs(curr.sec - r.t) < Math.abs(prev.sec - r.t)) ? curr : prev;
+      }, pvItems[0]);
+      const isClosest = matchedItem && Math.abs(matchedItem.sec - r.t) <= 15;
+      const icon = isClosest ? (matchedItem.type === 'photo' ? ' 📷' : ' 🎥') : '';
+      return `<div class="ln"><small>${r.time}</small>${esc(r.text)}${icon}${r.tr?`<div class="trl">→ ${esc(r.tr)}</div>`:''}</div>`;
+    }).join('') : '<p class="note">なし</p>';
+    return;
+  }
   el.innerHTML=m.lines.map((r,i)=>`<div class="eln" data-i="${i}"><small class="note">${r.time}</small><div class="f"><textarea rows="2" data-k="text">${esc(r.text)}</textarea>${r.tr!=null?`<textarea rows="1" data-k="tr" placeholder="訳">${esc(r.tr)}</textarea>`:''}</div><button class="del danger">🗑</button></div>`).join('')||'<p class="note">なし</p>';
   el.querySelectorAll('textarea').forEach(t=>t.oninput=()=>{const i=+t.closest('.eln').dataset.i;doc.lines[i][t.dataset.k]=t.value;saveDoc()});
   el.querySelectorAll('.del').forEach(b=>b.onclick=()=>{const i=+b.closest('.eln').dataset.i;if(!confirm('この行を削除しますか?'))return;doc.lines.splice(i,1);saveDoc();renderLines();refreshInfo()})}
