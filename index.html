@@ -280,7 +280,7 @@ h2{font-size:16px;margin:0 0 8px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18e</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18f</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 <div id="mediaModal" class="hidden">
@@ -554,6 +554,7 @@ async function startMeeting(site){site=site===true;if(site&&!gemKey&&!SR){toast(
 $('#toManual').onclick=()=>meetFallback(cur,false);
 function meetFallback(m,auto){if(!m||!m.gem||cur!==m)return;stopPCM(m);m.gem=false;m.mode='both';if(auto){if(tgt==='off'){tgt='auto';setTgtUI()}siteRetryStart(m)}$('#fallBox').classList.add('hidden');$('#liveWarn').classList.add('hidden');
   $('#langSeg2').classList.remove('hidden');$('#tgtSeg2').classList.remove('hidden');$('#liveMode').textContent=auto?'📱 簡易字幕中(Gemini に接続できないため。2 分ごとに Gemini へ戻れるか試します)':'録音中・字幕あり(手動)';
+  if(IOS_DEV&&mr&&mr.state!=='inactive'){$('#liveWarn').classList.add('hidden');interimEl.textContent='';$('#liveMode').textContent=auto?'⏺ 録音中・字幕は Gemini 待ち(2分ごとに再接続。会議後に録音から自動で字幕を作ります)':'⏺ 録音中(iPhone は録音中に端末の字幕を使えません。会議後に録音から字幕を作ります)';return}
   if(SR){if(rec){const r=rec;rec=null;try{r.abort?r.abort():r.stop()}catch(e){}}m.useCap=true;interimEl.textContent='';startSR();toast(auto?'Gemini に接続できないため簡易字幕に切り替えました。話している言語のボタンを押してください':'手動モードに切り替えました。話している言語のボタンを押してください')}else toast('このブラウザは手動字幕に対応していません。録音は続いています')}
 // ---------- 現在の要点:数分ごとに Gemini で「会議の流れ・合意事項・未決事項・今の話題」をまとめる ----------
 const LS2={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
@@ -899,11 +900,21 @@ $('#takePhotoBtn').onclick=async()=>{
     cur.media.push(item);
     saveSoon();
     updateCamBadge();
-    toast(`📷 保存しました（${fmtSecColon(sec)}）`);
+    toast(`📷 保存しました（${fmtSecColon(sec)}）`);shotFx(blob);
   },'image/jpeg',0.85);
 };
 // 動画にも音を入れる:録音中のマイクを複製して映像と合わせる(元の録音は止めない)
-function vidSrc(){try{const a=stream&&stream.getAudioTracks()[0];if(a&&a.readyState==='live')return new MediaStream([...camStream.getVideoTracks(),a.clone()])}catch(e){}return camStream}
+function vidSrc(){if(IOS_DEV)return camStream;try{const a=stream&&stream.getAudioTracks()[0];if(a&&a.readyState==='live')return new MediaStream([...camStream.getVideoTracks(),a.clone()])}catch(e){}return camStream}
+// 撮影したことが分かるように:白く光らせて、撮った写真を左下に 1.5 秒出す
+function shotFx(blob){const box=$('#camBox');const f=document.createElement('div');f.style.cssText='position:absolute;inset:0;background:#fff;opacity:.85;transition:opacity .35s;pointer-events:none;z-index:5';box.appendChild(f);requestAnimationFrame(()=>requestAnimationFrame(()=>f.style.opacity='0'));setTimeout(()=>f.remove(),450);
+  try{const u=URL.createObjectURL(blob);const im=document.createElement('img');im.src=u;im.style.cssText='position:absolute;left:10px;bottom:46px;width:84px;height:84px;object-fit:cover;border:3px solid #fff;border-radius:10px;box-shadow:0 2px 8px #0008;z-index:6;transition:opacity .3s';box.appendChild(im);setTimeout(()=>{im.style.opacity='0';setTimeout(()=>{im.remove();URL.revokeObjectURL(u)},350)},1500)}catch(e){}}
+// ピンチで拡大・縮小(端末が対応している場合だけ)
+let pinch0=0,zoom0=1;
+function camZoomCap(){try{const t=camStream&&camStream.getVideoTracks()[0];const c=t&&t.getCapabilities&&t.getCapabilities();return c&&c.zoom?{t,min:c.zoom.min||1,max:Math.min(c.zoom.max||1,10)}:null}catch(e){return null}}
+function setZoom(z){const c=camZoomCap();if(!c)return;z=Math.max(c.min,Math.min(c.max,z));c.t.applyConstraints({advanced:[{zoom:z}]}).catch(()=>{});$('#camBadge').textContent=`📷 ${(cur&&cur.media||[]).length} ・ ${z.toFixed(1)}x`}
+$('#camBox').addEventListener('touchstart',e=>{if(e.touches.length===2){const c=camZoomCap();if(!c)return;pinch0=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);try{zoom0=c.t.getSettings().zoom||1}catch(_){zoom0=1}}},{passive:true});
+$('#camBox').addEventListener('touchmove',e=>{if(e.touches.length===2&&pinch0){e.preventDefault();const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);setZoom(zoom0*d/pinch0)}},{passive:false});
+$('#camBox').addEventListener('touchend',()=>{pinch0=0});
 async function stopCamRecording(){
   if(!vidRec||vidRec.state==='inactive')return;
   return new Promise(ok=>{
