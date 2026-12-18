@@ -283,7 +283,7 @@ h2{font-size:16px;margin:0 0 8px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18j</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18k</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 <div id="mediaModal" class="hidden">
@@ -669,13 +669,13 @@ async function backfill(m){if(backfill.busy)return;const gaps=(m.gaps||[]).filte
     const sa=await srcAudio(m);if(!sa)throw new Error('録音が読めません');const off=sa.off;if(sa.vid)say('録音が読めないので動画 '+sa.vid+' の音声から字幕を作成中…');
     const buf=await ac.decodeAudioData(sa.ab);const R=buf.sampleRate,data=buf.getChannelData(0);try{ac.close()}catch(e){}
     const pieces=[];for(const g of gaps){const gs=g.s-off,ge=g.e-off;for(let t=Math.max(0,gs-1);t<Math.min(buf.duration,ge+1);t+=10)pieces.push([t,Math.min(t+10,ge+1,buf.duration)])}
-    let done=0,added=0;gemCtx=[];
+    let done=0,added=0,errs=0,lastE=null;gemCtx=[];
     for(const [a,b] of pieces){const {blob,rms}=toWav([data.subarray(Math.floor(a*R),Math.floor(b*R))],R);done++;say(`字幕を作成中… ${done}/${pieces.length}`);if(rms<0.004)continue;
-      const res=await gemFetch(blob);if(res.err){if([401,403].includes(res.err.status))throw res.err;continue}
+      const res=await gemFetch(blob);if(res.err){lastE=res.err;errs++;if([400,401,403].includes(res.err.status))throw new Error('Gemini の API キーが使えません。⚙ で「保存してテスト」を押してください ('+(res.err.status)+')');continue}
       for(const it of res.arr)if(it&&it.text&&String(it.text).trim()){addLine(String(it.text),{m,t:a+off,lang:GL[it.lang]||'ja-JP',tr:String(it.tr||'').trim(),gem:true});added++;gemCtx.push({lang:it.lang})}}
-    m.lines.sort((x,y)=>x.t-y.t);m.gaps=(m.gaps||[]).map(g=>Object.assign(g,{filled:true}));await put(m);if(doc&&doc.id===m.id){doc=m;openDetail(m.id)}
-    say(added?`✓ 字幕が抜けていた部分を ${added} 行追加しました`:'追加できる字幕はありませんでした(無音だった可能性)')}
-  catch(e){say('字幕を作れませんでした:'+e.message+'(録音はそのまま残っています)')}finally{backfill.busy=0}}
+    m.lines.sort((x,y)=>x.t-y.t);if(added)m.gaps=(m.gaps||[]).map(g=>Object.assign(g,{filled:true}));await put(m);if(doc&&doc.id===m.id){doc=m;openDetail(m.id)}
+    say(added?`✓ 字幕が抜けていた部分を ${added} 行追加しました`:errs?'Gemini に接続できず字幕を作れませんでした:'+String((lastE&&(lastE.message||lastE))||'').slice(0,80)+'(少し待ってもう一度押してください)':'追加できる字幕はありませんでした(無音だった可能性)');if(!added&&doc&&doc.id===m.id)$('#fillRow').classList.remove('hidden')}
+  catch(e){say('字幕を作れませんでした:'+e.message+'(録音はそのまま残っています)');if(doc&&doc.id===m.id)$('#fillRow').classList.remove('hidden')}finally{backfill.busy=0}}
 async function finalize(m){const ch=await chunksOf(m.id);if(ch.length){const ty=(m.mime||'audio/webm').split(';')[0];let a=new Blob(ch,{type:ty});try{a=new Blob([await a.arrayBuffer()],{type:ty})}catch(e){}m.audio=a}
   if(!m.duration&&m.lines.length)m.duration=m.lines[m.lines.length-1].t;m.status='done';await put(m);await delChunks(m.id)}
 // 途中で閉じた会議を復旧
