@@ -93,7 +93,15 @@ h2{font-size:16px;margin:0 0 8px}
 #camFullBar{display:none;position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 28px);justify-content:center;gap:28px;align-items:center}
 #camBox.full #camFullBar{display:flex}
 #camFullBar button{border-radius:50%;width:72px;height:72px;font-size:28px;border:3px solid #fff;background:rgba(0,0,0,.35);color:#fff;padding:0}
-#camFullBar #fullStop{width:84px;height:84px;background:#c62828;font-size:30px}
+#camFullBar #fullStop{width:78px;height:78px;background:transparent;display:none;align-items:center;justify-content:center}
+#camBox.rec #camFullBar #fullStop{display:flex}
+#fullStop .sq{width:30px;height:30px;border-radius:7px;background:#e53935;display:block}
+#camFullBar #fullExit{font-size:15px;width:auto;height:44px;border-radius:22px;padding:0 16px;border-width:2px}
+#camFullBtn{position:absolute;bottom:8px;left:8px;background:rgba(0,0,0,0.6);color:#fff;font-size:12px;padding:3px 10px;border-radius:8px;border:0;min-height:30px}
+#camBox.full #camFullBtn,#camBox.folded #camFullBtn{display:none}
+#camBox.folded #camBadge{top:50%;transform:translateY(-50%);left:10px;right:auto}
+#camBox.folded #camRecDot{top:50%;transform:translateY(-50%);left:72px}
+#camBox.folded #camToggleFold{top:50%;bottom:auto;transform:translateY(-50%)}
 .mthumb-wrap{position:relative}.mthumb-wrap .play{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:30px;text-shadow:0 1px 4px #000;pointer-events:none}
 #camToggleFold{position:absolute;bottom:8px;right:8px;background:rgba(0,0,0,0.6);color:#fff;font-size:12px;padding:3px 8px;border-radius:8px;border:0;min-height:30px}
 .media-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-top:10px}
@@ -181,7 +189,8 @@ h2{font-size:16px;margin:0 0 8px}
     <div id="camRecDot" class="hidden"><span class="dot"></span><span id="camRecTime">00:00</span></div>
     <div id="camBadge">📷 0</div>
     <button id="camToggleFold">▲ 畳む</button>
-    <div id="camFullBar"><button id="fullPhoto">📷</button><button id="fullStop">⏹</button></div>
+    <button id="camFullBtn">⛶ 全画面</button>
+    <div id="camFullBar"><button id="fullPhoto">📷</button><button id="fullStop" aria-label="停止"><span class="sq"></span></button><button id="fullExit">✕ 戻る</button></div>
   </div>
   <div class="row" id="camBtns" style="margin:8px 0">
     <button id="takePhotoBtn" style="font-size:17px;min-height:48px">📷 写真</button>
@@ -271,7 +280,7 @@ h2{font-size:16px;margin:0 0 8px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18d</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18e</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 <div id="mediaModal" class="hidden">
@@ -457,7 +466,7 @@ function siteFallback(m){if(!m||!m.site||!m.gem||cur!==m)return;stopPCM(m);m.gem
   siteEng();toast('Gemini に接続できないため簡易翻訳に切り替えました'+(lastErr?'('+String(lastErr).slice(0,60)+')':''));siteRetryStart(m)}
 function siteRetryStart(m,first){clearInterval(siteRetry);if(!gemKey)return;let busy=false;const go=async()=>{if(cur!==m){clearInterval(siteRetry);return}if(m.gem||busy)return;busy=true;
   try{await gemCall([{text:'「OK」とだけ返してください。'}],false,8000)}catch(e){busy=false;return}busy=false;if(cur!==m||m.gem)return;
-  m.useCap=false;if(rec){const r=rec;rec=null;try{r.abort?r.abort():r.stop()}catch(e){}}m.gem=true;m.mode='gem';gemFail=0;lastErr='';gemOkAt=0;gemSentAt=0;startPCM(m);if(m.site)siteEng();else{if(SR){m.prov=true;startSR()}$('#langSeg2').classList.add('hidden');$('#tgtSeg2').classList.add('hidden');$('#liveMode').textContent='録音中・自動判定(Gemini)';interimEl.textContent=''}toast('Gemini に戻りました')};siteRetry=setInterval(go,first?20000:120000);if(first)setTimeout(go,300)}
+  m.useCap=false;if(rec){const r=rec;rec=null;try{r.abort?r.abort():r.stop()}catch(e){}}m.gem=true;m.mode='gem';gemFail=0;lastErr='';gemOkAt=0;gemSentAt=0;startPCM(m);if(m.site)siteEng();else{if(SR&&!IOS_DEV){m.prov=true;startSR()}$('#langSeg2').classList.add('hidden');$('#tgtSeg2').classList.add('hidden');$('#liveMode').textContent='録音中・自動判定(Gemini)';interimEl.textContent=''}toast('Gemini に戻りました')};siteRetry=setInterval(go,first?20000:120000);if(first)setTimeout(go,300)}
 document.querySelectorAll('#siteSpk button').forEach(b=>b.onclick=()=>{lang=b.dataset.sl;LS2.set('siteSpk',lang);siteEng();if(rec){try{rec.stop()}catch(e){}}});
 function siteShow(it){sbLast=it;$('#sbTr').textContent=String(it.tr||it.text);$('#sbSrc').textContent=(it.lang==='zh'?'🇹🇼 ':it.lang==='en'?'🇬🇧 ':'🇯🇵 ')+String(it.text);
   $('#sbTime').textContent=hm5(new Date())+(it.lang==='zh'?' 中 → 日':it.lang==='en'?' 英 → 日':' 日 → 中');$('#sbSpeak').disabled=!it.tr||!window.speechSynthesis}
@@ -503,6 +512,8 @@ function forceCommit(){const r=rec,t=interimEl&&interimEl.textContent.trim();if(
 function sbListen(m){if(m&&m.site&&!m.gem){$('#sbTime').textContent='🎤 聞いています…('+({'ja-JP':'日本語','zh-TW':'中文','en-US':'English'}[lang]||'')+')'}}
 // Gemini モード:端末の音声認識を「📱 暫定字幕」として先に出し、Gemini の字幕が来たら消す
 let provLines=[];
+// iPhone/iPad: 音声認識を同時に動かすとマイクを取られて録音と Gemini 字幕が途切れる(12/18 実測)ので使わない
+const IOS_DEV=/iP(hone|od|ad)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 function addProv(text){text=String(text||'').trim();if(!text||!cur)return;const pt=itStart?Math.max(0,(itStart-cur.start)/1000):elapsed();const d=document.createElement('div');d.className='ln prov';d.style.color='#8a8f98';d.textContent='📱 '+text;$('#caps').insertBefore(d,interimEl);provLines.push({t:pt,el:d})}
 function dropProv(upto){provLines=provLines.filter(p=>{if(upto==null||p.t<=upto){p.el.remove();return false}return true})}
 function startSR(){if(!SR||!cur)return;itStart=0;const r=new SR();rec=r;r.lang=lang;r.continuous=true;r.interimResults=true;r.maxAlternatives=1;const st0=Date.now();
@@ -510,7 +521,7 @@ function startSR(){if(!SR||!cur)return;itStart=0;const r=new SR();rec=r;r.lang=l
   setTimeout(()=>{if(srHeardAt<st0&&rec===r&&cur&&cur.useCap&&!(interimEl&&interimEl.textContent))warn('音声が認識されません。①マイクと音声認識を許可 ②アプリ内ブラウザではなく Safari/Chrome で開く ③話す言語のボタンを確認してください')},8000);
   r.onresult=e=>{if(r._skip)return;srHeardAt=Date.now();$('#liveWarn').classList.add('hidden');let it='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal){if(cur&&cur.prov&&cur.gem)addProv(x[0].transcript);else addLine(x[0].transcript)}else it+=x[0].transcript}
     if(it&&!itStart)itStart=Date.now();if(!it)itStart=0;interimEl.textContent=it;if(it&&cur&&cur.site&&!cur.gem){$('#sbSrc').textContent='… '+it;$('#sbTime').textContent='✍ 認識中…';siteLiveTr(it)}if(it!==itLast){itLast=it;itChg=Date.now()}};
-  r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){warn('字幕の許可がありません。ブラウザの設定でマイクと音声認識を許可してください');cur&&(cur.useCap=false)}
+  r.onerror=e=>{if(cur&&cur.prov&&cur.gem&&!cur.useCap){if(e.error!=='no-speech'&&e.error!=='aborted'){cur.prov=false;dropProv()}return}if(e.error==='not-allowed'||e.error==='service-not-allowed'){warn('字幕の許可がありません。ブラウザの設定でマイクと音声認識を許可してください');cur&&(cur.useCap=false)}
     else if(e.error==='network')warn('インターネットに接続できないため字幕が止まっています。録音は続いています')
     else if(e.error==='audio-capture')warn('字幕用にマイクが使えません。「字幕だけ」または「録音だけ」モードをお試しください')};
   r.onend=()=>{if(rec===r)rec=null;interimEl&&(interimEl.textContent='');if(cur&&(cur.useCap||(cur.prov&&cur.gem))&&document.visibilityState==='visible')setTimeout(()=>{if(cur&&!rec)startSR()},250)};
@@ -528,7 +539,7 @@ async function startMeeting(site){site=site===true;if(site&&!gemKey&&!SR){toast(
     try{mr=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream)}catch(e){toast('この端末では録音できません:'+e.message);stream.getTracks().forEach(t=>t.stop());cur=null;return}
     cur.mime=mr.mimeType||mime;seq=0;const mid=cur.id;
     mr.ondataavailable=e=>{if(e.data&&e.data.size)tx('chunks','readwrite',s=>s.put({mid,seq:seq++,blob:e.data}))};
-    mr.start(5000);if(isGem){lastErr='';gemFail=0;gemOkAt=0;gemSentAt=0;$('#fallBox').classList.add('hidden');startPCM(cur);if(!site&&SR){cur.prov=true;provLines=[];startSR()}}}
+    mr.start(5000);if(isGem){lastErr='';gemFail=0;gemOkAt=0;gemSentAt=0;$('#fallBox').classList.add('hidden');startPCM(cur);if(!site&&SR&&!IOS_DEV){cur.prov=true;provLines=[];startSR()}}}
   await put(stripLive(cur));
   $('#caps').innerHTML='';interimEl=document.createElement('div');interimEl.className='ln int';$('#caps').appendChild(interimEl);
   $('#liveNotes').value='';$('#liveWarn').classList.add('hidden');
@@ -809,7 +820,7 @@ mergeDev();
 function initCamUI(){
   $('#camBox').classList.add('hidden');
   $('#camVideo').classList.remove('hidden');
-  $('#camBox').classList.remove('folded','full');
+  $('#camBox').classList.remove('folded','full','rec');
   camFolded=false;
   $('#camToggleFold').textContent='▲ 畳む';
   updateCamBadge();
@@ -840,7 +851,7 @@ function closeCamStream(){
   if(camVideoEl)camVideoEl.srcObject=null;
   $('#camBox').classList.add('hidden');
   $('#camRecDot').classList.add('hidden');
-  $('#camBox').classList.remove('full');
+  $('#camBox').classList.remove('full','rec');
 }
 $('#camToggleFold').onclick=()=>{
   camFolded=!camFolded;
@@ -891,13 +902,15 @@ $('#takePhotoBtn').onclick=async()=>{
     toast(`📷 保存しました（${fmtSecColon(sec)}）`);
   },'image/jpeg',0.85);
 };
+// 動画にも音を入れる:録音中のマイクを複製して映像と合わせる(元の録音は止めない)
+function vidSrc(){try{const a=stream&&stream.getAudioTracks()[0];if(a&&a.readyState==='live')return new MediaStream([...camStream.getVideoTracks(),a.clone()])}catch(e){}return camStream}
 async function stopCamRecording(){
   if(!vidRec||vidRec.state==='inactive')return;
   return new Promise(ok=>{
     vidRec.addEventListener('stop',()=>{
       clearInterval(vidTimer);
       $('#camRecDot').classList.add('hidden');
-      $('#camBox').classList.remove('full');
+      $('#camBox').classList.remove('rec');
       $('#takeVideoBtn').textContent='🎥 動画';
       $('#takeVideoBtn').classList.remove('danger');
       ok();
@@ -923,9 +936,9 @@ $('#takeVideoBtn').onclick=async()=>{
   const ext=isMp4?'mp4':'webm';
   vidChunks=[];
   try{
-    vidRec=new MediaRecorder(camStream,{mimeType:mime});
+    vidRec=new MediaRecorder(vidSrc(),{mimeType:mime});
   }catch(e){
-    try{vidRec=new MediaRecorder(camStream);}catch(e2){return toast('動画録画を開始できません:'+e2.message);}
+    try{vidRec=new MediaRecorder(vidSrc());}catch(e2){return toast('動画録画を開始できません:'+e2.message);}
   }
   const sec0=elapsed();
   vidStart=Date.now();
@@ -933,6 +946,7 @@ $('#takeVideoBtn').onclick=async()=>{
   try{const v=$('#camVideo');if(v.videoWidth){const tw=480,th=Math.round(v.videoHeight*tw/v.videoWidth);const tc=document.createElement('canvas');tc.width=tw;tc.height=th;tc.getContext('2d').drawImage(v,0,0,tw,th);tc.toBlob(b=>{thumb=b},'image/jpeg',0.8)}}catch(_){}
   vidRec.ondataavailable=e=>{if(e.data&&e.data.size)vidChunks.push(e.data);};
   vidRec.onstop=()=>{
+    try{if(vidRec&&vidRec.stream!==camStream)vidRec.stream.getAudioTracks().forEach(t=>t.stop())}catch(_){}
     if(!vidChunks.length||!cur)return;
     const blob=new Blob(vidChunks,{type:vidRec.mimeType||mime});
     cur.media=cur.media||[];
@@ -947,7 +961,7 @@ $('#takeVideoBtn').onclick=async()=>{
     vidRec=null;
   };
   vidRec.start(); // iPhone: timeslice を付けると mp4 の長さが壊れる
-  $('#camBox').classList.add('full');
+  $('#camBox').classList.add('rec');
   $('#camRecDot').classList.remove('hidden');
   $('#camRecTime').textContent='00:00';
   $('#takeVideoBtn').textContent='⏹ 録画停止';
@@ -960,6 +974,8 @@ $('#takeVideoBtn').onclick=async()=>{
   },500);
 };
 $('#fullStop').onclick=()=>stopCamRecording();
+$('#camFullBtn').onclick=()=>$('#camBox').classList.add('full');
+$('#fullExit').onclick=()=>$('#camBox').classList.remove('full');
 $('#fullPhoto').onclick=()=>$('#takePhotoBtn').click();
 
 let currentMediaUrls=[];
