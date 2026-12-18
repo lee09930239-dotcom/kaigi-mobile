@@ -95,6 +95,9 @@ h2{font-size:16px;margin:0 0 8px}
 #camFullBar button{border-radius:50%;width:72px;height:72px;font-size:28px;border:3px solid #fff;background:rgba(0,0,0,.35);color:#fff;padding:0}
 #camFullBar #fullStop{width:78px;height:78px;background:transparent;display:none;align-items:center;justify-content:center}
 #camBox.rec #camFullBar #fullStop{display:flex}
+#camFullBar #fullRec{width:78px;height:78px;background:transparent;display:flex;align-items:center;justify-content:center}
+#camBox.rec #camFullBar #fullRec{display:none}
+#fullRec .dot{width:34px;height:34px;border-radius:50%;background:#e53935;display:block}
 #fullStop .sq{width:30px;height:30px;border-radius:7px;background:#e53935;display:block}
 #camFullBar #fullExit{font-size:15px;width:auto;height:44px;border-radius:22px;padding:0 16px;border-width:2px}
 #camFullBtn{position:absolute;bottom:8px;left:8px;background:rgba(0,0,0,0.6);color:#fff;font-size:12px;padding:3px 10px;border-radius:8px;border:0;min-height:30px}
@@ -190,7 +193,7 @@ h2{font-size:16px;margin:0 0 8px}
     <div id="camBadge">📷 0</div>
     <button id="camToggleFold">▲ 畳む</button>
     <button id="camFullBtn">⛶ 全画面</button>
-    <div id="camFullBar"><button id="fullPhoto">📷</button><button id="fullStop" aria-label="停止"><span class="sq"></span></button><button id="fullExit">✕ 戻る</button></div>
+    <div id="camFullBar"><button id="fullPhoto">📷</button><button id="fullStop" aria-label="停止"><span class="sq"></span></button><button id="fullRec" aria-label="録画"><span class="dot"></span></button><button id="fullExit">✕ 戻る</button></div>
   </div>
   <div class="row" id="camBtns" style="margin:8px 0">
     <button id="takePhotoBtn" style="font-size:17px;min-height:48px">📷 写真</button>
@@ -280,7 +283,7 @@ h2{font-size:16px;margin:0 0 8px}
   <button id="delBtn" class="danger" style="width:100%">🗑 この会議を削除</button>
 </section>
 
-<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18h</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
+<p class="note" style="text-align:center;margin-top:24px">バージョン <span id="ver">2026-12-18i</span> <button id="updBtn" style="min-height:34px;padding:4px 10px;margin-left:6px">🔄 最新版に更新</button></p>
 <div id="updBar" class="hidden" style="position:fixed;left:0;right:0;top:0;background:var(--pri);color:#fff;padding:calc(44px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));z-index:8;display:flex;gap:10px;align-items:center"><span style="flex:1">新しいバージョンがあります</span><button id="updNow" style="min-height:38px;color:var(--pri)">更新する</button></div>
 <div id="toast"></div>
 <div id="mediaModal" class="hidden">
@@ -990,6 +993,7 @@ $('#takeVideoBtn').onclick=async()=>{
   },500);
 };
 $('#fullStop').onclick=()=>stopCamRecording();
+$('#fullRec').onclick=()=>$('#takeVideoBtn').click();
 $('#camFullBtn').onclick=()=>$('#camBox').classList.add('full');
 $('#fullExit').onclick=()=>$('#camBox').classList.remove('full');
 $('#fullPhoto').onclick=()=>$('#takePhotoBtn').click();
